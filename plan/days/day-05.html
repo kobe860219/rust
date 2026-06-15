@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 05 · struct、enum 與模式比對 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-05">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 1 · 語言核心</span>
+      <span class="sep">/</span>
+      <b>Day 05</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-04.html">← Day 04</a>
+      <a href="day-06.html">Day 06 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 05 / 30</span>
+      <span class="week-pill">Week 1 · 建立 Rust 直覺</span>
+    </div>
+    <h1 class="day-title reveal">struct、enum 與模式比對</h1>
+    <p class="lede reveal">Rust 用 <b>struct</b> + <b>enum</b> + <b>match</b> 表達資料與分支；<b>enum</b> 比你想的強大得多——它的變體可以直接攜帶資料，是 Rust 型別系統的核心武器。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">struct/enum</span>
+      <span class="chip">match</span>
+      <span class="chip">Option</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>定義具名 <code>struct</code>、tuple struct 與 unit struct，並在 <code>impl</code> 區塊撰寫關聯方法。</li>
+      <li>定義含資料的 <code>enum</code>（如 <code>Shape::Circle(f64)</code>），理解它與 Python <code>Enum</code> 的根本差異。</li>
+      <li>用 <code>match</code> 做窮盡比對，利用綁定、萬用 <code>_</code> 與 match 守衛，並以 match 作為表達式回傳值。</li>
+      <li>用 <code>Option&lt;T&gt;</code> 取代 <code>None</code> 判斷，用 <code>match</code> 或 <code>if let</code> / <code>while let</code> 解包。</li>
+      <li>用 <code>#[derive(Debug)]</code> 派生 trait，以 <code>{:?}</code> / <code>{:#?}</code> 快速印出結構體。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 與 Rust 在資料建模上的哲學相近，但 Rust enum 的表達力遠超 Python 的 Enum。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>class Point: / @dataclass</code><small>具名欄位的資料容器</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>struct Point { x: f64, y: f64 }</code><small>struct + impl 方法，欄位預設私有</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>from enum import Enum</code><small>變體只能帶整數/字串標籤</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>enum Shape { Circle(f64), Rect(f64, f64) }</code><small>變體可攜帶任意型別資料（像代數型別）</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>None</code><small>任何值都可能是 None，執行期才爆</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>Option&lt;T&gt;</code>：<code>None</code> / <code>Some(v)</code><small>型別系統強制你處理「沒有值」的情況</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>isinstance(x, Circle) / match x</code><small>Python 3.10+ structural pattern matching</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>match x { Shape::Circle(r) =&gt; … }</code><small>窮盡比對，漏掉分支編譯器直接報錯</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>struct 與 impl</h3>
+      <p>具名 struct 用大寫 CamelCase 命名欄位；<code>impl</code> 區塊放方法。<b>&amp;self</b> 是不可變借用，<b>&amp;mut self</b> 是可變借用，<b>self</b>（不加 &amp;）則消耗所有權。關聯函式（沒有 self 參數，如 <code>new</code>）用 <code>Type::new()</code> 呼叫。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">point.py</span></div>
+<pre><span class="k">from</span> dataclasses <span class="k">import</span> dataclass
+
+<span class="k">@dataclass</span>
+<span class="k">class</span> <span class="t">Point</span>:
+    x: <span class="t">float</span>
+    y: <span class="t">float</span>
+
+    <span class="k">def</span> <span class="m">distance</span>(<span class="n">self</span>) -&gt; <span class="t">float</span>:
+        <span class="k">return</span> (self.x**<span class="n">2</span> + self.y**<span class="n">2</span>)**<span class="n">0.5</span>
+
+p = <span class="t">Point</span>(x=<span class="n">3.0</span>, y=<span class="n">4.0</span>)
+<span class="k">print</span>(p.distance())  <span class="c"># 5.0</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">struct</span> <span class="t">Point</span> {
+    x: <span class="t">f64</span>,
+    y: <span class="t">f64</span>,
+}
+
+<span class="k">impl</span> <span class="t">Point</span> {
+    <span class="c">// 關聯函式，用 Point::new() 呼叫</span>
+    <span class="k">fn</span> <span class="m">new</span>(x: <span class="t">f64</span>, y: <span class="t">f64</span>) -&gt; <span class="t">Self</span> {
+        <span class="t">Self</span> { x, y }
+    }
+    <span class="c">// &amp;self：借用，不消耗所有權</span>
+    <span class="k">fn</span> <span class="m">distance</span>(&amp;<span class="n">self</span>) -&gt; <span class="t">f64</span> {
+        (self.x.powi(<span class="n">2</span>) + self.y.powi(<span class="n">2</span>)).sqrt()
+    }
+}
+
+<span class="k">fn</span> <span class="m">main</span>() {
+    <span class="k">let</span> p = <span class="t">Point</span>::<span class="m">new</span>(<span class="n">3.0</span>, <span class="n">4.0</span>);
+    <span class="m">println!</span>(<span class="s">"{}"</span>, p.<span class="m">distance</span>());  <span class="c">// 5</span>
+}</pre>
+        </div>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 欄位初始化簡寫</div>
+        <p>當變數名稱與欄位名稱相同時，可簡寫：<code>Self { x, y }</code> 等同 <code>Self { x: x, y: y }</code>。這是 Rust 的 <b>field init shorthand</b>。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>enum——攜帶資料的變體</h3>
+      <p>Rust 的 <code>enum</code> 是<b>代數資料型別（Algebraic Data Type）</b>。每個變體可以攜帶不同型別、不同數量的資料，這是 Python <code>Enum</code> 做不到的。最大差別：Python enum 變體只是標籤，Rust 變體可以是完整的資料容器。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">shape.py</span></div>
+<pre><span class="k">from</span> enum <span class="k">import</span> Enum
+
+<span class="c"># Python Enum：變體只能帶常數值</span>
+<span class="k">class</span> <span class="t">Shape</span>(<span class="t">Enum</span>):
+    CIRCLE = <span class="s">"circle"</span>
+    RECT = <span class="s">"rect"</span>
+
+<span class="c"># 資料要另外用 dataclass 或 tuple</span>
+s = (<span class="t">Shape</span>.<span class="n">CIRCLE</span>, <span class="n">5.0</span>)</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="c">// Rust enum：變體直接攜帶資料</span>
+<span class="k">enum</span> <span class="t">Shape</span> {
+    <span class="t">Circle</span>(<span class="t">f64</span>),               <span class="c">// tuple 變體</span>
+    <span class="t">Rect</span>(<span class="t">f64</span>, <span class="t">f64</span>),            <span class="c">// 兩個 f64</span>
+    <span class="t">Triangle</span> {                  <span class="c">// struct 變體</span>
+        base: <span class="t">f64</span>,
+        height: <span class="t">f64</span>,
+    },
+}
+
+<span class="k">let</span> s = <span class="t">Shape</span>::<span class="t">Circle</span>(<span class="n">5.0</span>);</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>match——窮盡比對表達式</h3>
+      <p><code>match</code> 是 Rust 的核心控制流程，<b>必須涵蓋所有情況</b>（窮盡性），漏掉任何分支編譯器直接報錯。它同時是<b>表達式</b>，可以直接回傳值，不需要 if/else 的繁瑣。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">fn</span> <span class="m">area</span>(shape: &amp;<span class="t">Shape</span>) -&gt; <span class="t">f64</span> {
+    <span class="k">match</span> shape {
+        <span class="c">// 解構並綁定內部資料</span>
+        <span class="t">Shape</span>::<span class="t">Circle</span>(r) =&gt; std::f64::<span class="t">consts</span>::<span class="t">PI</span> * r * r,
+        <span class="t">Shape</span>::<span class="t">Rect</span>(w, h) =&gt; w * h,
+        <span class="t">Shape</span>::<span class="t">Triangle</span> { base, height } =&gt; base * height / <span class="n">2.0</span>,
+    }
+}
+
+<span class="c">// match 作為表達式，直接賦值</span>
+<span class="k">let</span> desc = <span class="k">match</span> shape {
+    <span class="t">Shape</span>::<span class="t">Circle</span>(_) =&gt; <span class="s">"圓形"</span>,
+    <span class="t">Shape</span>::<span class="t">Rect</span>(w, h) <span class="k">if</span> w == h =&gt; <span class="s">"正方形"</span>,  <span class="c">// match 守衛</span>
+    <span class="t">Shape</span>::<span class="t">Rect</span>(_, _) =&gt; <span class="s">"長方形"</span>,
+    _ =&gt; <span class="s">"其他"</span>,                                 <span class="c">// 萬用 _</span>
+};</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ match 是表達式</div>
+        <p>每個 match 分支（arm）的最後一個表達式就是回傳值，<b>不加分號</b>。整個 match 可以賦值給變數，或直接作為函式回傳值——這是 Rust 表達式導向設計的體現。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>Option&lt;T&gt;——型別系統消滅 null</h3>
+      <p>Rust 沒有 <code>null</code> 或 <code>None</code> 作為任意值；「可能不存在」用 <code>Option&lt;T&gt;</code> 明確表示。<code>Some(v)</code> 包裝有值的情況，<code>None</code> 代表無值。編譯器強制你處理兩種情況，<b>永遠不會有 null pointer exception</b>。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">find.py</span></div>
+<pre><span class="k">def</span> <span class="m">find_first_even</span>(nums: list[int]):
+    <span class="k">for</span> n <span class="k">in</span> nums:
+        <span class="k">if</span> n % <span class="n">2</span> == <span class="n">0</span>:
+            <span class="k">return</span> n
+    <span class="k">return</span> <span class="t">None</span>  <span class="c"># 呼叫端可能忘記檢查</span>
+
+result = find_first_even([<span class="n">1</span>, <span class="n">3</span>, <span class="n">4</span>])
+<span class="k">if</span> result <span class="k">is not</span> <span class="t">None</span>:
+    <span class="k">print</span>(result)</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">fn</span> <span class="m">find_first_even</span>(nums: &amp;[<span class="t">i32</span>]) -&gt; <span class="t">Option</span>&lt;<span class="t">i32</span>&gt; {
+    <span class="k">for</span> &amp;n <span class="k">in</span> nums {
+        <span class="k">if</span> n % <span class="n">2</span> == <span class="n">0</span> {
+            <span class="k">return</span> <span class="t">Some</span>(n);  <span class="c">// 包裝有值</span>
+        }
+    }
+    <span class="t">None</span>                     <span class="c">// 無值</span>
+}
+
+<span class="c">// 用 if let 解包（比 match 更簡潔）</span>
+<span class="k">if let</span> <span class="t">Some</span>(n) = find_first_even(&amp;[<span class="n">1</span>, <span class="n">3</span>, <span class="n">4</span>]) {
+    <span class="m">println!</span>(<span class="s">"找到偶數：{n}"</span>);
+}
+
+<span class="c">// 常用的 Option 方法</span>
+<span class="k">let</span> val = find_first_even(&amp;[<span class="n">1</span>, <span class="n">3</span>]);
+<span class="k">let</span> doubled = val.<span class="m">map</span>(|n| n * <span class="n">2</span>);          <span class="c">// Option::map</span>
+<span class="k">let</span> fallback = val.<span class="m">unwrap_or</span>(<span class="n">0</span>);           <span class="c">// 提供預設值</span></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">05</span>derive macro 與 if let</h3>
+      <p><code>#[derive(Debug)]</code> 讓編譯器自動為 struct / enum 實作 <code>Debug</code> trait，就能用 <code>{:?}</code>（單行）或 <code>{:#?}</code>（縮排多行）印出。<code>if let</code> 是 match 的語法糖，只關心一個模式時更簡潔。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">#[derive(Debug)]</span>
+<span class="k">struct</span> <span class="t">Rectangle</span> {
+    width: <span class="t">f64</span>,
+    height: <span class="t">f64</span>,
+}
+
+<span class="k">#[derive(Debug)]</span>
+<span class="k">enum</span> <span class="t">Color</span> {
+    <span class="t">Red</span>,
+    <span class="t">Rgb</span>(<span class="t">u8</span>, <span class="t">u8</span>, <span class="t">u8</span>),
+}
+
+<span class="k">fn</span> <span class="m">main</span>() {
+    <span class="k">let</span> rect = <span class="t">Rectangle</span> { width: <span class="n">10.0</span>, height: <span class="n">5.0</span> };
+    <span class="m">println!</span>(<span class="s">"{:?}"</span>, rect);     <span class="c">// Rectangle { width: 10.0, height: 5.0 }</span>
+    <span class="m">println!</span>(<span class="s">"{:#?}"</span>, rect);    <span class="c">// 縮排多行</span>
+
+    <span class="k">let</span> maybe: <span class="t">Option</span>&lt;<span class="t">i32</span>&gt; = <span class="t">Some</span>(<span class="n">42</span>);
+    <span class="c">// if let：只比對 Some，忽略 None</span>
+    <span class="k">if let</span> <span class="t">Some</span>(v) = maybe {
+        <span class="m">println!</span>(<span class="s">"值是 {v}"</span>);
+    }
+}</pre>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>定義 <code>struct Rectangle { width: f64, height: f64 }</code>，在 <code>impl</code> 區塊加入 <code>new()</code>（關聯函式）與 <code>area(&amp;self)</code>、<code>perimeter(&amp;self)</code> 方法，並呼叫確認輸出。</li>
+        <li>定義 <code>enum Shape { Circle(f64), Rect(f64, f64), Triangle(f64, f64) }</code>，寫函式 <code>fn area(s: &amp;Shape) -&gt; f64</code>，用 <code>match</code> 計算各形狀面積——確保覆蓋所有變體。</li>
+        <li>寫函式 <code>fn find_by_name&lt;'a&gt;(names: &amp;'a [&amp;str], target: &amp;str) -&gt; Option&lt;&amp;'a str&gt;</code>，用迴圈搜尋後回傳 <code>Option</code>；呼叫端用 <code>if let</code> 解包並印出結果，找不到時印「未找到」。</li>
+        <li>用 <code>if let Some(v) = opt { … }</code> 改寫一個原本用 <code>match</code> 解 <code>Option</code> 的程式，感受兩者的取捨。</li>
+        <li>在 <code>Rectangle</code> 和 <code>Shape</code> 上都加 <code>#[derive(Debug)]</code>，用 <code>println!("{:#?}", …)</code> 印出結構，觀察縮排格式。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>match</code> 的每個 arm 最後不加分號即為回傳值；若函式最後一行是 match 表達式也不加分號，整個函式就回傳它——這是表達式導向最常見的用法。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d5c1"><span class="c-text">能定義具名 struct 並在 <code>impl</code> 區塊寫 <code>&amp;self</code> 方法與關聯函式 <code>Self::new()</code></span></li>
+      <li class="check"><input type="checkbox" data-check="d5c2"><span class="c-text">能定義攜帶資料的 <code>enum</code> 變體（tuple 變體與 struct 變體），並說出它和 Python <code>Enum</code> 的差別</span></li>
+      <li class="check"><input type="checkbox" data-check="d5c3"><span class="c-text">能寫出窮盡的 <code>match</code> 表達式，包含綁定、守衛（<code>if</code>）與萬用 <code>_</code></span></li>
+      <li class="check"><input type="checkbox" data-check="d5c4"><span class="c-text">理解 <code>Option&lt;T&gt;</code> 的 <code>Some</code> / <code>None</code>，知道用 <code>if let</code>、<code>map</code>、<code>unwrap_or</code> 等解包</span></li>
+      <li class="check"><input type="checkbox" data-check="d5c5"><span class="c-text">用 <code>#[derive(Debug)]</code> 搭配 <code>{:?}</code> 成功印出 struct 與 enum</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://doc.rust-lang.org/book/ch05-00-structs.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Rust Book · Ch 5 Structs</div>
+        <div class="r-desc">struct 定義、impl 方法、欄位初始化簡寫的官方解說</div>
+      </a>
+      <a href="https://doc.rust-lang.org/book/ch06-00-enums.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Rust Book · Ch 6 Enums &amp; Pattern Matching</div>
+        <div class="r-desc">enum、Option&lt;T&gt;、match、if let 完整介紹</div>
+      </a>
+      <a href="https://rustlings.cool/" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">Rustlings · structs / enums / options</div>
+        <div class="r-desc">用小練習邊改邊學，structs、enums、options 三組題目搭配本日</div>
+      </a>
+      <a href="https://doc.rust-lang.org/reference/expressions/match-expr.html" target="_blank" rel="noopener">
+        <div class="r-kind">Reference</div>
+        <div class="r-title">Rust Reference · Match Expressions</div>
+        <div class="r-desc">match 守衛、綁定、or-patterns 等進階語法細節</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-04.html"><span class="dir">← 上一天</span><span class="pg-title">Day 04 · 借用與切片</span></a>
+      <a class="next" href="day-06.html"><span class="dir">下一天 →</span><span class="pg-title">Day 06 · 集合與字串</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 05 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

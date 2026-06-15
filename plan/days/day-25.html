@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 25 · 單元測試（service 層）— Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-25">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 4 · 收尾</span>
+      <span class="sep">/</span>
+      <b>Day 25</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-24.html">← Day 24</a>
+      <a href="day-26.html">Day 26 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 25 / 30</span>
+      <span class="week-pill">Week 4 · 業界水準</span>
+    </div>
+    <h1 class="day-title reveal">單元測試（service 層）</h1>
+    <p class="lede reveal">測 service 層邏輯——用 <b>trait 抽象 repository</b> 並做 mock，涵蓋<b>邊界與 error 路徑</b>，以 <code>#[tokio::test]</code> 跑非同步測試。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">unit test</span>
+      <span class="chip">mock</span>
+      <span class="chip">tokio::test</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>對 service 函式寫獨立的單元測試，不依賴真實資料庫。</li>
+      <li>用手寫 fake struct 或 <code>mockall</code> crate 實作 repository trait 的 mock。</li>
+      <li>涵蓋邊界情境（庫存剛好、庫存不足、查無商品、重複下單），用 <code>matches!</code> 斷言 <code>AppError</code> 變體。</li>
+      <li>用 <code>#[tokio::test]</code> 正確測試 async 函式，理解為何不能用 <code>#[test]</code>。</li>
+      <li>執行 <code>cargo tarpaulin</code> 或 <code>cargo llvm-cov</code> 取得測試覆蓋率報告。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">pytest 的 mock 與 fixture 在 Rust 有對應模式，只是更以型別為中心。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>from unittest.mock import MagicMock; mock_repo = MagicMock()</code><small>動態 mock，不需宣告型別</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>struct FakeOrderRepo { ... } impl OrderRepository for FakeOrderRepo</code><small>手寫 fake 或 mockall::automock，必須滿足 trait 型別</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>@pytest.fixture def repo(): return FakeRepo()</code><small>fixture 注入測試函式</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>fn make_service(items: Vec&lt;Order&gt;) -> OrderService&lt;FakeRepo&gt;</code><small>普通 helper 函式，泛型讓型別推導接管</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>@pytest.mark.parametrize("qty", [0, 1, 100])</code><small>參數化多組輸入</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>for (qty, expected) in cases { ... }</code><small>用陣列或 Vec 迭代多組 case，或多寫幾個 #[tokio::test] 函式</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>為何測 service 層，以及 trait 的角色</h3>
+      <p>Service 層是業務邏輯的核心，它<b>不該知道</b>資料來自 SQLite 還是記憶體。把 repository 定義成 trait，service 依賴 trait 而非具體型別——這讓測試時可以換成輕量 fake，不需要真實 DB。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/repository.rs</span></div>
+<pre><span class="k">use</span> async_trait::async_trait;
+
+<span class="k">#[async_trait]</span>
+<span class="k">pub trait</span> <span class="t">OrderRepository</span>: Send + Sync {
+    <span class="k">async fn</span> <span class="m">find_by_id</span>(&amp;<span class="k">self</span>, id: <span class="t">i64</span>) -> <span class="t">Result</span>&lt;<span class="t">Order</span>, <span class="t">AppError</span>&gt;;
+    <span class="k">async fn</span> <span class="m">create</span>(&amp;<span class="k">self</span>, req: &amp;<span class="t">CreateOrderRequest</span>) -> <span class="t">Result</span>&lt;<span class="t">Order</span>, <span class="t">AppError</span>&gt;;
+    <span class="k">async fn</span> <span class="m">get_stock</span>(&amp;<span class="k">self</span>, item_id: <span class="t">i64</span>) -> <span class="t">Result</span>&lt;<span class="t">i32</span>, <span class="t">AppError</span>&gt;;
+}
+
+<span class="c">// Service 泛型化，接受任何實作 trait 的 repo</span>
+<span class="k">pub struct</span> <span class="t">OrderService</span>&lt;<span class="t">R</span>: <span class="t">OrderRepository</span>&gt; {
+    repo: <span class="t">R</span>,
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>手寫 mock（Fake struct）</h3>
+      <p>最簡單的做法：建一個 <code>FakeOrderRepo</code>，用 <code>Vec</code> 或 <code>HashMap</code> 模擬儲存，並用 <code>Cell</code> / <code>RefCell</code>（或 <code>Mutex</code>）記錄副作用是否發生。手寫 fake 沒有外部依賴，可讀性高。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/service.rs（#[cfg(test)] 模組內）</span></div>
+<pre><span class="k">use</span> std::sync::{<span class="t">Arc</span>, <span class="t">Mutex</span>};
+
+<span class="k">struct</span> <span class="t">FakeOrderRepo</span> {
+    stock:   <span class="t">i32</span>,
+    created: <span class="t">Arc</span>&lt;<span class="t">Mutex</span>&lt;<span class="t">Vec</span>&lt;<span class="t">CreateOrderRequest</span>&gt;&gt;&gt;,
+}
+
+<span class="k">#[async_trait]</span>
+<span class="k">impl</span> <span class="t">OrderRepository</span> <span class="k">for</span> <span class="t">FakeOrderRepo</span> {
+    <span class="k">async fn</span> <span class="m">get_stock</span>(&amp;<span class="k">self</span>, _item_id: <span class="t">i64</span>) -> <span class="t">Result</span>&lt;<span class="t">i32</span>, <span class="t">AppError</span>&gt; {
+        <span class="t">Ok</span>(<span class="k">self</span>.stock)
+    }
+
+    <span class="k">async fn</span> <span class="m">create</span>(&amp;<span class="k">self</span>, req: &amp;<span class="t">CreateOrderRequest</span>) -> <span class="t">Result</span>&lt;<span class="t">Order</span>, <span class="t">AppError</span>&gt; {
+        <span class="k">self</span>.created.lock().unwrap().push(req.clone());
+        <span class="t">Ok</span>(<span class="t">Order</span> { id: <span class="n">1</span>, ..req.clone().into() })
+    }
+
+    <span class="k">async fn</span> <span class="m">find_by_id</span>(&amp;<span class="k">self</span>, id: <span class="t">i64</span>) -> <span class="t">Result</span>&lt;<span class="t">Order</span>, <span class="t">AppError</span>&gt; {
+        <span class="t">Err</span>(<span class="t">AppError</span>::<span class="n">NotFound</span>(format!(<span class="s">"order {id} not found"</span>)))
+    }
+}</pre>
+      </div>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang sh">Cargo.toml（選用 mockall）</span></div>
+<pre><span class="k">[dev-dependencies]</span>
+mockall = <span class="s">"0.13"</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">用 mockall 自動產生</span></div>
+<pre><span class="k">#[cfg_attr(test, mockall::automock)]</span>
+<span class="k">#[async_trait]</span>
+<span class="k">pub trait</span> <span class="t">OrderRepository</span>: Send + Sync {
+    <span class="k">async fn</span> <span class="m">get_stock</span>(&amp;<span class="k">self</span>, item_id: <span class="t">i64</span>)
+        -> <span class="t">Result</span>&lt;<span class="t">i32</span>, <span class="t">AppError</span>&gt;;
+    <span class="c">// ... 其餘方法</span>
+}
+<span class="c">// 測試中直接用 MockOrderRepository</span></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>邊界與 error 路徑測試</h3>
+      <p>邊界測試的重點不是「成功路徑夠不夠多」，而是<b>每個 error 分支都有對應測試</b>。用 <code>matches!</code> 巨集比對 enum 變體，比 <code>unwrap_err() == ...</code> 更簡潔。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/service.rs</span></div>
+<pre><span class="k">#[cfg(test)]</span>
+<span class="k">mod</span> tests {
+    <span class="k">use super</span>::*;
+
+    <span class="k">#[tokio::test]</span>
+    <span class="k">async fn</span> <span class="m">create_order_ok</span>() {
+        <span class="k">let</span> created = <span class="t">Arc</span>::new(<span class="t">Mutex</span>::new(<span class="t">vec!</span>[]));
+        <span class="k">let</span> svc = <span class="t">OrderService</span> {
+            repo: <span class="t">FakeOrderRepo</span> { stock: <span class="n">10</span>, created: created.clone() },
+        };
+        <span class="k">let</span> result = svc.create_order(<span class="t">CreateOrderRequest</span> {
+            item_id: <span class="n">1</span>, quantity: <span class="n">5</span>,
+        }).await;
+        assert!(result.is_ok());
+        assert_eq!(created.lock().unwrap().len(), <span class="n">1</span>);
+    }
+
+    <span class="k">#[tokio::test]</span>
+    <span class="k">async fn</span> <span class="m">create_order_insufficient_stock</span>() {
+        <span class="k">let</span> created = <span class="t">Arc</span>::new(<span class="t">Mutex</span>::new(<span class="t">vec!</span>[]));
+        <span class="k">let</span> svc = <span class="t">OrderService</span> {
+            repo: <span class="t">FakeOrderRepo</span> { stock: <span class="n">3</span>, created: created.clone() },
+        };
+        <span class="k">let</span> err = svc.create_order(<span class="t">CreateOrderRequest</span> {
+            item_id: <span class="n">1</span>, quantity: <span class="n">5</span>,
+        }).await.unwrap_err();
+
+        <span class="c">// 比對 error 變體，不關心訊息字串細節</span>
+        assert!(matches!(err, <span class="t">AppError</span>::<span class="n">UnprocessableEntity</span>(_)));
+        <span class="c">// 確認副作用沒有發生——資料庫不應被寫入</span>
+        assert!(created.lock().unwrap().is_empty());
+    }
+
+    <span class="k">#[tokio::test]</span>
+    <span class="k">async fn</span> <span class="m">create_order_exact_stock</span>() {
+        <span class="c">// 邊界：剛好等於庫存應該成功</span>
+        <span class="k">let</span> created = <span class="t">Arc</span>::new(<span class="t">Mutex</span>::new(<span class="t">vec!</span>[]));
+        <span class="k">let</span> svc = <span class="t">OrderService</span> {
+            repo: <span class="t">FakeOrderRepo</span> { stock: <span class="n">5</span>, created: created.clone() },
+        };
+        <span class="k">let</span> result = svc.create_order(<span class="t">CreateOrderRequest</span> {
+            item_id: <span class="n">1</span>, quantity: <span class="n">5</span>,
+        }).await;
+        assert!(result.is_ok());
+    }
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>非同步測試與覆蓋率</h3>
+      <p><code>#[test]</code> 是同步的——async fn 放進去無法 await，邏輯根本不會跑。<code>#[tokio::test]</code> 會為每個測試建立獨立的 tokio runtime，正確驅動 async 函式。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">錯誤寫法</span></div>
+<pre><span class="k">#[test]</span>   <span class="c">// 不能測 async！</span>
+<span class="k">async fn</span> <span class="m">bad_test</span>() {
+    <span class="c">// .await 永遠不會執行</span>
+    svc.create_order(req).await;
+}</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">正確寫法</span></div>
+<pre><span class="k">#[tokio::test]</span>  <span class="c">// 建立獨立 runtime</span>
+<span class="k">async fn</span> <span class="m">good_test</span>() {
+    <span class="k">let</span> result = svc.create_order(req).await;
+    assert!(result.is_ok());
+}</pre>
+        </div>
+      </div>
+      <p>覆蓋率工具二選一：<code>cargo-tarpaulin</code>（Linux / macOS 較成熟）或 <code>cargo-llvm-cov</code>（跨平台，基於 LLVM instrumentation）。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre><span class="c"># tarpaulin（需 Linux 或 Docker）</span>
+cargo install cargo-tarpaulin
+cargo tarpaulin --out Html
+
+<span class="c"># llvm-cov（跨平台，推薦 macOS / Windows）</span>
+cargo install cargo-llvm-cov
+cargo llvm-cov --html   <span class="c"># 在 target/llvm-cov/html/index.html 開啟</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 覆蓋率不等於品質</div>
+        <p>100% 覆蓋率不代表沒有 bug——重點是<b>每個 error 分支都有對應測試</b>，包含邊界值、空值、重複等情境。覆蓋率是指標，不是目標。</p>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>把 repository 定義成 trait，是 Rust 測試能力的基礎——<b>依賴抽象而非具體型別</b>，讓 service 邏輯可以在毫秒內跑完測試，不需啟動任何基礎設施。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>確認 <code>OrderRepository</code> 是 trait，<code>OrderService</code> 泛型化為 <code>OrderService&lt;R: OrderRepository&gt;</code>；若尚未重構，先完成這一步。</li>
+        <li>在 <code>src/service.rs</code> 底部加 <code>#[cfg(test)] mod tests</code>，寫 <code>FakeOrderRepo</code>（用 <code>Arc&lt;Mutex&lt;Vec&lt;...&gt;&gt;&gt;</code> 記錄副作用）。</li>
+        <li>為 <code>OrderService::create_order</code> 寫三個 <code>#[tokio::test]</code>：成功（庫存足夠）、庫存不足（斷言 <code>AppError::UnprocessableEntity</code>）、庫存剛好等於需求量（邊界）。</li>
+        <li>在「庫存不足」測試中，用 <code>assert!(created.lock().unwrap().is_empty())</code> 驗證 <code>repo.create</code> 沒有被呼叫。</li>
+        <li>跑 <code>cargo test</code> 確認全過；再跑 <code>cargo llvm-cov --html</code>（或 <code>cargo tarpaulin</code>），查看 <code>OrderService</code> 的覆蓋率。</li>
+        <li>（選做）改用 <code>mockall::automock</code> 重寫同樣三個測試，比較手寫 fake 與 mockall 的差異。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>async_trait</code> crate 讓 trait 能有 async 方法；在 <code>FakeOrderRepo</code> 的 <code>impl</code> 上也要加 <code>#[async_trait]</code>。若用 Rust 1.75+，可嘗試不用 async_trait 改用 <code>impl Future</code> 回傳，但 async_trait 更直觀、適合現階段。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d25c1"><span class="c-text"><code>OrderService</code> 泛型化，依賴 <code>OrderRepository</code> trait 而非具體 sqlx 型別</span></li>
+      <li class="check"><input type="checkbox" data-check="d25c2"><span class="c-text">手寫 <code>FakeOrderRepo</code> 並正確實作 trait 的所有方法</span></li>
+      <li class="check"><input type="checkbox" data-check="d25c3"><span class="c-text">三個 <code>#[tokio::test]</code> 全部通過，包含成功、庫存不足、邊界三種情境</span></li>
+      <li class="check"><input type="checkbox" data-check="d25c4"><span class="c-text">用 <code>matches!</code> 斷言 <code>AppError</code> 變體，並驗證副作用未發生</span></li>
+      <li class="check"><input type="checkbox" data-check="d25c5"><span class="c-text">跑過覆蓋率工具，看得到 <code>OrderService</code> 的覆蓋率百分比</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://docs.rs/mockall/latest/mockall/" target="_blank" rel="noopener">
+        <div class="r-kind">Crate</div>
+        <div class="r-title">mockall</div>
+        <div class="r-desc">#[automock] 自動產生 mock struct，支援 async trait 與 expect 設定</div>
+      </a>
+      <a href="https://docs.rs/tokio/latest/tokio/attr.test.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">tokio::test</div>
+        <div class="r-desc">非同步測試 macro，runtime 選項（multi_thread / current_thread）說明</div>
+      </a>
+      <a href="https://github.com/xd009642/tarpaulin" target="_blank" rel="noopener">
+        <div class="r-kind">Tool</div>
+        <div class="r-title">cargo-tarpaulin</div>
+        <div class="r-desc">Linux 上最成熟的覆蓋率工具，支援 HTML / XML / LCOV 輸出</div>
+      </a>
+      <a href="https://github.com/taiki-e/cargo-llvm-cov" target="_blank" rel="noopener">
+        <div class="r-kind">Tool</div>
+        <div class="r-title">cargo-llvm-cov</div>
+        <div class="r-desc">基於 LLVM instrumentation，跨平台，適合 macOS / Windows CI</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-24.html"><span class="dir">← 上一天</span><span class="pg-title">Day 24 · 設定與可觀測性</span></a>
+      <a class="next" href="day-26.html"><span class="dir">下一天 →</span><span class="pg-title">Day 26 · 整合測試</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 25 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

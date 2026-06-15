@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 20 · 分層與基礎建設 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-20">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 3 · Web 後端</span>
+      <span class="sep">/</span>
+      <b>Day 20</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-19.html">← Day 19</a>
+      <a href="day-21.html">Day 21 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 20 / 30</span>
+      <span class="week-pill">Week 3 · 你的主場</span>
+    </div>
+    <h1 class="day-title reveal">分層與基礎建設</h1>
+    <p class="lede reveal">把作品骨架立起來——<b>handler → service → repository</b>，用 <b>axum State</b> 做依賴組裝，加 <b>tracing</b> 日誌。這是 capstone 專案的地基，後面所有功能都建在這層架構上。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">layering</span>
+      <span class="chip">State</span>
+      <span class="chip">tracing</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>分清各層職責與依賴方向：<code>handler</code>（HTTP 邊界）→ <code>service</code>（商業邏輯）→ <code>repository</code>（資料存取），DTO 跨層傳遞。</li>
+      <li>用 <code>axum State</code> + <code>Arc&lt;AppState&gt;</code> 完成依賴組裝——Rust 不靠 DI 容器，用型別系統保證安全。</li>
+      <li>用 <code>trait</code> 抽象 repository 介面，讓 service 不直接依賴 sqlx，測試時可換成假實作。</li>
+      <li>接入 <code>tracing</code> + <code>tracing-subscriber</code>，用 <code>#[instrument]</code> 產生結構化 span。</li>
+      <li>定義 <code>AppError</code> enum 並 <code>impl IntoResponse</code>，讓 <code>?</code> 把各層錯誤統一往上傳到 HTTP 回應。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 的分層慣例在 Rust 裡一樣存在，只是用 trait + State 串接，而不是 DI 框架。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>Flask Blueprint / FastAPI Router</code><small>handler 層，處理 HTTP 路由</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>axum Router + handler fn</code><small>同樣分層，handler 只碰 Request/Response</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>class UserService / inject(UserRepo)</code><small>DI 框架注入 service 相依</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>Arc&lt;AppState&gt; + State extractor</code><small>編譯期保證安全，無 DI 容器</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>import logging; logging.info(...)</code><small>非結構化字串日誌</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>tracing::info!(field=val, "msg")</code><small>結構化 span/event，可接 JSON 輸出</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>from pydantic_settings import BaseSettings</code><small>讀環境變數到型別安全 struct</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>struct Config { db_url: String } + std::env::var</code><small>啟動時讀 env，panic-early 策略</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>分層職責與依賴方向</h3>
+      <p>Rust 沒有強制框架，但好的 Web 服務遵循同樣的分層原則：<b>handler</b> 只碰 HTTP（解析請求、回傳回應），<b>service</b> 放商業邏輯，<b>repository</b> 封裝 sqlx 查詢。依賴箭頭永遠指向內層——handler 依賴 service，service 依賴 repository <em>trait</em>，repository trait 不認識 axum。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/lib.rs（模組樹）</span></div>
+<pre><span class="k">pub mod</span> config;
+<span class="k">pub mod</span> db;
+<span class="k">pub mod</span> error;
+<span class="k">pub mod</span> models;       <span class="c">// DTO / domain struct</span>
+<span class="k">pub mod</span> repositories; <span class="c">// trait + sqlx 實作</span>
+<span class="k">pub mod</span> services;     <span class="c">// 商業邏輯</span>
+<span class="k">pub mod</span> handlers;     <span class="c">// axum handler fn</span>
+<span class="k">pub mod</span> router;       <span class="c">// Router 組裝</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ DTO 跨層傳遞</div>
+        <p>handler 收到 <code>Json&lt;CreateProductRequest&gt;</code>（輸入 DTO），傳給 service；service 回傳 <code>Product</code>（domain struct），handler 包成 <code>Json&lt;ProductResponse&gt;</code> 回傳。每層只看自己需要的型別，不讓 sqlx Row 外洩到 handler。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>State 與依賴組裝</h3>
+      <p>axum 的 <code>State</code> extractor 讓你把共享資源（DB Pool、config）注入每個 handler，完全靠型別系統，不需要任何 DI 容器或 global。<code>Arc</code> 讓 State 可以在多個執行緒間安全共享。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/state.rs</span></div>
+<pre><span class="k">use</span> sqlx::SqlitePool;
+<span class="k">use</span> std::sync::Arc;
+
+<span class="k">#[derive(Clone)]</span>
+<span class="k">pub struct</span> <span class="t">AppState</span> {
+    <span class="k">pub</span> db: <span class="t">SqlitePool</span>,
+}
+
+<span class="k">pub type</span> <span class="t">SharedState</span> = <span class="t">Arc</span>&lt;<span class="t">AppState</span>&gt;;
+
+<span class="k">impl</span> <span class="t">AppState</span> {
+    <span class="k">pub fn</span> <span class="m">new</span>(db: <span class="t">SqlitePool</span>) -> <span class="t">SharedState</span> {
+        <span class="t">Arc</span>::<span class="m">new</span>(<span class="t">AppState</span> { db })
+    }
+}</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/handlers/product.rs</span></div>
+<pre><span class="k">use</span> axum::{extract::State, http::StatusCode, response::Json};
+<span class="k">use</span> <span class="k">crate</span>::{error::AppError, models::Product, state::SharedState};
+
+<span class="k">pub async fn</span> <span class="m">list_products</span>(
+    <span class="t">State</span>(state): <span class="t">State</span>&lt;<span class="t">SharedState</span>&gt;,
+) -> <span class="t">Result</span>&lt;<span class="t">Json</span>&lt;<span class="t">Vec</span>&lt;<span class="t">Product</span>&gt;&gt;, <span class="t">AppError</span>&gt; {
+    <span class="k">let</span> products = <span class="k">crate</span>::services::product::<span class="m">list_all</span>(&amp;state.db).<span class="m">await</span>?;
+    <span class="t">Ok</span>(<span class="t">Json</span>(products))
+}</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs（組裝）</span></div>
+<pre><span class="k">let</span> pool = <span class="t">SqlitePool</span>::<span class="m">connect</span>(&amp;config.database_url).<span class="m">await</span>?;
+<span class="k">let</span> state = <span class="t">AppState</span>::<span class="m">new</span>(pool);
+<span class="k">let</span> app = <span class="m">router</span>::<span class="m">build</span>().<span class="m">with_state</span>(state);
+<span class="t">axum</span>::serve(listener, app).<span class="m">await</span>?;</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>tracing 結構化日誌</h3>
+      <p><code>tracing</code> 是 Rust 非同步生態的標準日誌框架，它的核心概念是 <b>span</b>（有開始/結束的上下文）與 <b>event</b>（瞬間事件）。<code>#[instrument]</code> 會自動把函式的參數記錄進 span——比 Python 的 <code>logging</code> 更適合追蹤非同步程式流。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span></div>
+<pre><span class="k">import</span> logging
+logger = logging.<span class="m">getLogger</span>(__name__)
+
+<span class="k">def</span> <span class="m">get_product</span>(pid):
+    logger.<span class="m">info</span>(<span class="s">f"fetching </span>{pid}<span class="s">"</span>)
+    ...</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span></div>
+<pre><span class="k">use</span> tracing::instrument;
+
+<span class="k">#[instrument(skip(db))]</span>
+<span class="k">pub async fn</span> <span class="m">get_product</span>(
+    db: &amp;<span class="t">SqlitePool</span>,
+    id: <span class="t">i64</span>,
+) -> <span class="t">Result</span>&lt;<span class="t">Product</span>, <span class="t">AppError</span>&gt; {
+    tracing::<span class="m">info!</span>(<span class="n">product_id</span> = id, <span class="s">"fetching product"</span>);
+    ...
+}</pre>
+        </div>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs（初始化）</span></div>
+<pre><span class="k">use</span> tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+
+tracing_subscriber::<span class="m">registry</span>()
+    .<span class="m">with</span>(tracing_subscriber::EnvFilter::<span class="m">from_default_env</span>())
+    .<span class="m">with</span>(tracing_subscriber::fmt::layer())
+    .<span class="m">init</span>();
+<span class="c">// 執行時：RUST_LOG=info cargo run</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>統一錯誤與 Config</h3>
+      <p>定義一個 <code>AppError</code> enum，各層用 <code>?</code> 往上傳，最後在 handler 層轉成 HTTP 回應。<code>impl IntoResponse</code> 讓 axum 自動呼叫它——你不需要在每個 handler 寫 <code>match err</code>。Config 在啟動時從環境變數讀取，讀失敗就 panic（fail-fast），而不是帶著壞設定繼續跑。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/error.rs</span></div>
+<pre><span class="k">use</span> axum::{http::StatusCode, response::{IntoResponse, Response}, Json};
+<span class="k">use</span> serde_json::json;
+
+<span class="k">#[derive(Debug)]</span>
+<span class="k">pub enum</span> <span class="t">AppError</span> {
+    <span class="t">NotFound</span>(<span class="t">String</span>),
+    <span class="t">Database</span>(sqlx::<span class="t">Error</span>),
+    <span class="t">Internal</span>(<span class="t">String</span>),
+}
+
+<span class="k">impl</span> <span class="t">IntoResponse</span> <span class="k">for</span> <span class="t">AppError</span> {
+    <span class="k">fn</span> <span class="m">into_response</span>(<span class="k">self</span>) -> <span class="t">Response</span> {
+        <span class="k">let</span> (status, msg) = <span class="k">match</span> <span class="k">self</span> {
+            <span class="t">AppError</span>::<span class="t">NotFound</span>(m) => (<span class="t">StatusCode</span>::<span class="t">NOT_FOUND</span>, m),
+            <span class="t">AppError</span>::<span class="t">Database</span>(e) => (
+                <span class="t">StatusCode</span>::<span class="t">INTERNAL_SERVER_ERROR</span>,
+                e.<span class="m">to_string</span>(),
+            ),
+            <span class="t">AppError</span>::<span class="t">Internal</span>(m) => (<span class="t">StatusCode</span>::<span class="t">INTERNAL_SERVER_ERROR</span>, m),
+        };
+        (status, <span class="t">Json</span>(<span class="m">json!</span>({ <span class="s">"error"</span>: msg }))).into_response()
+    }
+}
+
+<span class="k">impl</span> <span class="t">From</span>&lt;sqlx::<span class="t">Error</span>&gt; <span class="k">for</span> <span class="t">AppError</span> {
+    <span class="k">fn</span> <span class="m">from</span>(e: sqlx::<span class="t">Error</span>) -> <span class="k">Self</span> {
+        <span class="t">AppError</span>::<span class="t">Database</span>(e)
+    }
+}</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/config.rs</span></div>
+<pre><span class="k">pub struct</span> <span class="t">Config</span> {
+    <span class="k">pub</span> database_url: <span class="t">String</span>,
+    <span class="k">pub</span> port: <span class="t">u16</span>,
+}
+
+<span class="k">impl</span> <span class="t">Config</span> {
+    <span class="k">pub fn</span> <span class="m">from_env</span>() -> <span class="t">Self</span> {
+        <span class="t">Config</span> {
+            database_url: std::env::<span class="m">var</span>(<span class="s">"DATABASE_URL"</span>)
+                .<span class="m">expect</span>(<span class="s">"DATABASE_URL must be set"</span>),
+            port: std::env::<span class="m">var</span>(<span class="s">"PORT"</span>)
+                .<span class="m">unwrap_or_else</span>(|_| <span class="s">"3000"</span>.<span class="m">to_string</span>())
+                .<span class="m">parse</span>()
+                .<span class="m">expect</span>(<span class="s">"PORT must be a number"</span>),
+        }
+    }
+}</pre>
+      </div>
+      <div class="keynote reveal">
+        <h3>// 一句話心法</h3>
+        <p>Rust 的「DI」不靠容器——靠 <b>型別系統</b>。<code>State&lt;Arc&lt;AppState&gt;&gt;</code> 在編譯期就保證你拿到正確的共享資源，跑到一半才發現 bean 沒注入的情況在 Rust 裡根本不存在。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>建立 capstone 專案目錄（<code>cargo new inventory-api</code>），在 <code>Cargo.toml</code> 加入 <code>axum</code>、<code>sqlx</code>、<code>tokio</code>、<code>tracing</code>、<code>tracing-subscriber</code>、<code>serde</code>、<code>serde_json</code>。</li>
+        <li>建立 <code>src/config.rs</code> 與 <code>src/state.rs</code>，確認 <code>AppState</code> 能 <code>derive(Clone)</code> 並包裝進 <code>Arc</code>。</li>
+        <li>把 Day 17–19 的程式碼重構成 handler → service → repository 三層；repository 定義一個 <code>trait ProductRepository</code>，<code>SqliteProductRepository</code> 實作它，service 依賴 trait 而非具體型別。</li>
+        <li>在 <code>main.rs</code> 初始化 <code>tracing_subscriber</code>，用 <code>RUST_LOG=info cargo run</code> 確認能看到結構化日誌輸出。</li>
+        <li>定義 <code>AppError</code> enum 並 <code>impl IntoResponse</code>，把所有 handler 的回傳型別改成 <code>Result&lt;Json&lt;T&gt;, AppError&gt;</code>，用 <code>?</code> 取代所有 <code>match err</code>。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>trait ProductRepository</code> 的方法簽名要加 <code>async fn</code>（需要 <code>async_trait</code> crate 或 Rust 1.75+ 的 RPIT-in-trait）。最簡單的做法是用 <code>#[async_trait::async_trait]</code> 標注 trait 與 impl，讓編譯器幫你處理 boxed future。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d20c1"><span class="c-text">說得出 handler / service / repository 各層的職責邊界，以及依賴箭頭的方向</span></li>
+      <li class="check"><input type="checkbox" data-check="d20c2"><span class="c-text">能用 <code>Arc&lt;AppState&gt;</code> + <code>State</code> extractor 把 DB pool 注入 handler，且 <code>cargo check</code> 通過</span></li>
+      <li class="check"><input type="checkbox" data-check="d20c3"><span class="c-text">寫了一個 <code>trait ProductRepository</code>，並有 sqlx 的具體實作；service 只依賴 trait</span></li>
+      <li class="check"><input type="checkbox" data-check="d20c4"><span class="c-text"><code>RUST_LOG=debug cargo run</code> 能看到 <code>#[instrument]</code> 產生的 span 進入/離開日誌</span></li>
+      <li class="check"><input type="checkbox" data-check="d20c5"><span class="c-text"><code>AppError</code> impl <code>IntoResponse</code>，所有 handler 都用 <code>?</code> 傳遞錯誤，不再有 <code>unwrap()</code></span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://docs.rs/tracing/latest/tracing/" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">tracing crate</div>
+        <div class="r-desc">span、event、instrument 完整 API 參考</div>
+      </a>
+      <a href="https://docs.rs/tracing-subscriber/latest/tracing_subscriber/" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">tracing-subscriber</div>
+        <div class="r-desc">EnvFilter、fmt layer、JSON 輸出設定</div>
+      </a>
+      <a href="https://docs.rs/axum/latest/axum/extract/struct.State.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">axum State extractor</div>
+        <div class="r-desc">共享狀態注入模式，官方範例與注意事項</div>
+      </a>
+      <a href="https://github.com/tokio-rs/axum/blob/main/examples/error-handling/src/main.rs" target="_blank" rel="noopener">
+        <div class="r-kind">Example</div>
+        <div class="r-title">axum error handling example</div>
+        <div class="r-desc">官方 IntoResponse 錯誤處理完整範例</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-19.html"><span class="dir">← 上一天</span><span class="pg-title">Day 19 · 資料庫（二）· 交易與查詢</span></a>
+      <a class="next" href="day-21.html"><span class="dir">下一天 →</span><span class="pg-title">Day 21 · 專案核心 endpoints</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 20 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

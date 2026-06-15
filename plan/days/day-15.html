@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 15 · async 與 tokio — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-15">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 3 · Web 後端</span>
+      <span class="sep">/</span>
+      <b>Day 15</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-14.html">← Day 14</a>
+      <a href="day-16.html">Day 16 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 15 / 30</span>
+      <span class="week-pill">Week 3 · 你的主場</span>
+    </div>
+    <h1 class="day-title reveal">async 與 tokio</h1>
+    <p class="lede reveal">進入後端正題——Rust 的 async 由 <b>runtime</b>（tokio）驅動，<b>axum</b> 就建在它之上。理解 <code>Future</code> 是 lazy 的這個核心差異，後面的 Web 開發才不會踩坑。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">async/await</span>
+      <span class="chip">Future</span>
+      <span class="chip">tokio</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>解釋 <code>async fn</code> 回傳的是 <code>Future</code>，而 <code>Future</code> 是 lazy 的——不 <code>.await</code> 就不執行。</li>
+      <li>用 <code>#[tokio::main]</code> 啟動 tokio runtime，知道它對應 Python 的 <code>asyncio.run()</code>。</li>
+      <li>在 async 函式中正確使用 <code>.await</code>，並用 <code>tokio::join!</code> 並行執行多個 Future。</li>
+      <li>用 <code>tokio::spawn</code> 建立背景任務，理解 <code>Send + 'static</code> 的需求原因。</li>
+      <li>說出 Rust async 與 Python asyncio 的核心相似與最大差異（lazy vs eager）。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">概念上很像 Python asyncio，但 Future 的執行模型有根本差異，先建立對照再深入。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>async def foo(): ...</code><small>定義協程函式</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>async fn foo() { ... }</code><small>回傳 impl Future，語法幾乎相同</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>await foo()</code><small>驅動協程執行</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>foo().await</code><small>後置語法；不 .await 就完全不執行</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>asyncio.run(main())</code><small>啟動 event loop 並跑完</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>#[tokio::main]</code><small>巨集展開為啟動 tokio runtime</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>asyncio.gather(f1(), f2())</code><small>並行執行多個協程</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>tokio::join!(f1(), f2())</code><small>並行 await 多個 Future，型別安全</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>asyncio.create_task(foo())</code><small>後台任務</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>tokio::spawn(foo())</code><small>產生獨立 task，回傳 JoinHandle</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>async fn 與 Future：lazy 是關鍵</h3>
+      <p><code>async fn</code> 呼叫後<b>不會立刻執行任何程式碼</b>——它只是建立一個 <code>Future</code> 物件。要讓它真正跑起來，必須把這個 <code>Future</code> 交給 runtime 驅動（透過 <code>.await</code> 或 <code>tokio::spawn</code>）。這是與 Python 最大的概念差距：Python 的協程呼叫也是 lazy，但加上 <code>asyncio.create_task</code> 就立刻排入佇列；Rust 的 Future 在被 <code>.await</code> 之前完全不開始。</p>
+      <div class="note">
+        <div class="n">ⓘ Future lazy 是與 Python 最大差異</div>
+        <p>呼叫 <code>async fn</code> 不會開始執行——這點比 Python asyncio 更嚴格。忘記 <code>.await</code> 時，編譯器會發出 <b>unused must_use</b> 警告，這是你的提示。</p>
+      </div>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">asyncio</span></div>
+<pre><span class="k">import</span> asyncio
+
+<span class="k">async def</span> <span class="m">fetch</span>():
+    <span class="k">await</span> asyncio.<span class="m">sleep</span>(<span class="n">1</span>)
+    <span class="k">return</span> <span class="s">"done"</span>
+
+<span class="k">async def</span> <span class="m">main</span>():
+    result = <span class="k">await</span> <span class="m">fetch</span>()
+    <span class="k">print</span>(result)
+
+asyncio.<span class="m">run</span>(<span class="m">main</span>())</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">tokio</span></div>
+<pre><span class="k">use</span> tokio::time::{sleep, Duration};
+
+<span class="k">async fn</span> <span class="m">fetch</span>() -> <span class="t">String</span> {
+    <span class="m">sleep</span>(<span class="t">Duration</span>::<span class="m">from_secs</span>(<span class="n">1</span>)).<span class="k">await</span>;
+    <span class="s">"done"</span>.<span class="m">to_string</span>()
+}
+
+<span class="k">#[tokio::main]</span>
+<span class="k">async fn</span> <span class="m">main</span>() {
+    <span class="k">let</span> result = <span class="m">fetch</span>().<span class="k">await</span>;
+    <span class="m">println!</span>(<span class="s">"{}"</span>, result);
+}</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>tokio runtime：為何需要 runtime</h3>
+      <p>Rust 標準函式庫刻意不內建 async runtime——這讓你可以選擇最適合場景的 runtime（tokio 適合一般後端、smol 適合嵌入式）。<code>#[tokio::main]</code> 是一個展開成 runtime 啟動程式碼的巨集，它建立多執行緒排程器並把 <code>main</code> 函式以非同步方式跑完。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">Cargo.toml</span></div>
+<pre>[dependencies]
+tokio = { version = <span class="s">"1"</span>, features = [<span class="s">"full"</span>] }</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="c">// #[tokio::main] 等同於：</span>
+<span class="c">// fn main() { tokio::runtime::Runtime::new().unwrap().block_on(async { ... }) }</span>
+<span class="k">#[tokio::main]</span>
+<span class="k">async fn</span> <span class="m">main</span>() {
+    <span class="m">println!</span>(<span class="s">"tokio runtime 已啟動"</span>);
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>並發：join!、spawn、select!</h3>
+      <p>並行執行多個 async 任務有三種主要方式：<code>tokio::join!</code> 等待<b>所有</b>完成；<code>tokio::select!</code> 等待<b>最先</b>完成的一個；<code>tokio::spawn</code> 建立獨立背景 task。async 任務間共享狀態用 <code>Arc&lt;Mutex&lt;T&gt;&gt;</code>——和多執行緒相同。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">並行與背景任務</span></div>
+<pre><span class="k">use</span> tokio::time::{sleep, Duration};
+
+<span class="k">async fn</span> <span class="m">task_a</span>() -> <span class="k">&amp;</span><span class="k">'static</span> <span class="t">str</span> {
+    <span class="m">sleep</span>(<span class="t">Duration</span>::<span class="m">from_millis</span>(<span class="n">200</span>)).<span class="k">await</span>;
+    <span class="s">"A done"</span>
+}
+
+<span class="k">async fn</span> <span class="m">task_b</span>() -> <span class="k">&amp;</span><span class="k">'static</span> <span class="t">str</span> {
+    <span class="m">sleep</span>(<span class="t">Duration</span>::<span class="m">from_millis</span>(<span class="n">100</span>)).<span class="k">await</span>;
+    <span class="s">"B done"</span>
+}
+
+<span class="k">#[tokio::main]</span>
+<span class="k">async fn</span> <span class="m">main</span>() {
+    <span class="c">// join!：並行執行，等待全部完成</span>
+    <span class="k">let</span> (a, b) = tokio::<span class="m">join!</span>(<span class="m">task_a</span>(), <span class="m">task_b</span>());
+    <span class="m">println!</span>(<span class="s">"{} / {}"</span>, a, b);
+
+    <span class="c">// spawn：背景 task，立即回傳 JoinHandle</span>
+    <span class="k">let</span> handle = tokio::<span class="m">spawn</span>(<span class="k">async</span> {
+        <span class="m">sleep</span>(<span class="t">Duration</span>::<span class="m">from_millis</span>(<span class="n">50</span>)).<span class="k">await</span>;
+        <span class="s">"background"</span>
+    });
+    <span class="k">let</span> result = handle.<span class="k">await</span>.<span class="m">unwrap</span>();
+    <span class="m">println!</span>(<span class="s">"{}"</span>, result);
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>注意事項：.await 點、Send + 'static、spawn_blocking</h3>
+      <p><code>tokio::spawn</code> 要求 Future 是 <code>Send + 'static</code>——因為 tokio 是多執行緒 runtime，任務可能在不同執行緒間移動；持有非 <code>Send</code> 型別（如 <code>Rc&lt;T&gt;</code>）或非 <code>'static</code> 的借用都會編譯失敗。若必須在 async 上下文執行阻塞操作（如 CPU 密集計算或同步 I/O），用 <code>tokio::task::spawn_blocking</code> 把它移到專用執行緒池。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">spawn_blocking 用法</span></div>
+<pre><span class="k">#[tokio::main]</span>
+<span class="k">async fn</span> <span class="m">main</span>() {
+    <span class="c">// 阻塞操作（如解壓縮、同步 DB）放 spawn_blocking</span>
+    <span class="k">let</span> result = tokio::task::<span class="m">spawn_blocking</span>(|| {
+        <span class="c">// 這裡跑在獨立執行緒，不會卡住 async runtime</span>
+        std::thread::<span class="m">sleep</span>(std::time::<span class="t">Duration</span>::<span class="m">from_millis</span>(<span class="n">100</span>));
+        <span class="n">42</span>
+    }).<span class="k">await</span>.<span class="m">unwrap</span>();
+
+    <span class="m">println!</span>(<span class="s">"blocking result: {}"</span>, result);
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 不要在 async fn 裡做阻塞工作</div>
+        <p>在 <code>async fn</code> 裡呼叫 <code>std::thread::sleep</code> 或同步 I/O，會<b>卡住整個 runtime 的執行緒</b>，讓其他任務無法推進。規則：async fn 裡只用 <code>tokio::</code> 或其他 async 版本的 API；需要阻塞就用 <code>spawn_blocking</code>。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>建新專案，加入 <code>tokio = { version = "1", features = ["full"] }</code>，寫一個 <code>async fn simulate_io(name: &amp;str, ms: u64)</code>，內部用 <code>tokio::time::sleep</code> 模擬 I/O 延遲後印出名字。</li>
+        <li>用 <code>#[tokio::main]</code> 在 <code>main</code> 裡 <code>.await</code> 呼叫上述函式，確認可正確執行。</li>
+        <li>用 <code>tokio::join!</code> 並行呼叫兩個不同延遲的 <code>simulate_io</code>，觀察輸出順序（應按延遲短的先完成，但 join! 等到全部都好）。</li>
+        <li>用 <code>tokio::spawn</code> 建立一個背景任務，主程式繼續做其他事後再 <code>.await</code> 這個 <code>JoinHandle</code>。</li>
+        <li>故意寫 <code>simulate_io("test", 100)</code> <b>不加 <code>.await</code></b>，觀察編譯器給出的警告訊息，理解它說的是什麼。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>tokio::join!</code> 需要兩個 async 運算式，回傳的是 tuple；若要動態數量的任務，可改用 <code>JoinSet</code>（tokio 1.x 提供）。<code>spawn</code> 閉包裡不能直接用外部的 <code>&amp;str</code> 借用——若需要字串，先 <code>.to_string()</code> 再 move 進去。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d15c1"><span class="c-text">能解釋 <code>Future</code> 是 lazy 的，以及「呼叫 async fn 不會開始執行」的意思</span></li>
+      <li class="check"><input type="checkbox" data-check="d15c2"><span class="c-text">用 <code>#[tokio::main]</code> 成功跑起 async main，<code>.await</code> 一個 async fn</span></li>
+      <li class="check"><input type="checkbox" data-check="d15c3"><span class="c-text">用 <code>tokio::join!</code> 並行執行兩個任務，確認比循序執行快</span></li>
+      <li class="check"><input type="checkbox" data-check="d15c4"><span class="c-text">用 <code>tokio::spawn</code> 建立背景任務並 <code>.await</code> 其 JoinHandle</span></li>
+      <li class="check"><input type="checkbox" data-check="d15c5"><span class="c-text">說得出為何不能在 async fn 裡直接呼叫阻塞 I/O，以及對應解法</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://tokio.rs/tokio/tutorial" target="_blank" rel="noopener">
+        <div class="r-kind">Tutorial</div>
+        <div class="r-title">Tokio Tutorial</div>
+        <div class="r-desc">官方逐步教學，從 Hello Tokio 到 channels，最佳起點</div>
+      </a>
+      <a href="https://rust-lang.github.io/async-book/" target="_blank" rel="noopener">
+        <div class="r-kind">Book</div>
+        <div class="r-title">The Async Book</div>
+        <div class="r-desc">深入 Future trait、Pin/Unpin、async runtime 原理</div>
+      </a>
+      <a href="https://doc.rust-lang.org/book/ch17-00-async-await.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Rust Book — async/await 章</div>
+        <div class="r-desc">Rust Book 第 17 章，2024 edition 更新版</div>
+      </a>
+      <div class="res-item">
+        <div class="r-kind">Tip</div>
+        <div class="r-title">tokio::task::JoinSet</div>
+        <div class="r-desc">動態數量任務的並行管理，比手動 Vec&lt;JoinHandle&gt; 更地道</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-14.html"><span class="dir">← 上一天</span><span class="pg-title">Day 14 · 整合複習</span></a>
+      <a class="next" href="day-16.html"><span class="dir">下一天 →</span><span class="pg-title">Day 16 · axum 基礎</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 15 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

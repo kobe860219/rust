@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 07 · 錯誤處理：Result 與 ? — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-07">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 1 · 語言核心</span>
+      <span class="sep">/</span>
+      <b>Day 07</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-06.html">← Day 06</a>
+      <a href="day-08.html">Day 08 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 07 / 30</span>
+      <span class="week-pill">Week 1 · 建立 Rust 直覺</span>
+    </div>
+    <h1 class="day-title reveal">錯誤處理：Result 與 ?</h1>
+    <p class="lede reveal">Rust 沒有例外（exception）——可恢復錯誤用 <b>Result&lt;T, E&gt;</b> 明確表示，配上 <b>?</b> 運算子優雅傳播，讓錯誤處理既型別安全又不失簡潔。</p>
+    <div class="chips reveal">
+      <span class="chip star">Result</span>
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">? operator</span>
+      <span class="chip">Option</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>理解 <code>Result&lt;T, E&gt;</code> 的 <code>Ok(v)</code> / <code>Err(e)</code>，寫出回傳 <code>Result</code> 的函式，用 <code>match</code> 處理兩條路徑。</li>
+      <li>使用 <code>?</code> 運算子在回傳 <code>Result</code> 或 <code>Option</code> 的函式中自動傳播錯誤，取代層層 <code>match</code>。</li>
+      <li>區分 <code>panic!</code>（不可恢復）與 <code>Result</code>（可恢復）的使用時機；知道 <code>unwrap</code> / <code>expect</code> 何時可用、何時該避免。</li>
+      <li>定義自訂 error enum，用 <code>impl std::error::Error</code> 或 <code>thiserror</code> crate 派生；了解 <code>anyhow</code> 適合應用層的場景。</li>
+      <li>用 <code>Option::ok_or</code> / <code>ok_or_else</code> 把 <code>Option&lt;T&gt;</code> 轉換成 <code>Result&lt;T, E&gt;</code>。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 的例外機制隱含在執行期；Rust 把所有可能的失敗都搬到型別系統，讓你在編譯期就處理。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>try: … except SomeError as e:</code><small>例外在執行期拋出，可能被忽略</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>match result { Ok(v) =&gt; …, Err(e) =&gt; … }</code><small>型別強制你處理錯誤路徑，否則編譯不過</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>raise ValueError("msg")</code><small>拋出例外，往上傳播直到被 except 攔截</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>return Err(MyError::Invalid)</code> 或 <code>?</code><small><code>?</code> 自動 return Err，比 return Err(…) 更簡潔</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>class MyError(Exception): pass</code><small>繼承 Exception 定義自訂例外</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>enum MyError { … } + #[derive(thiserror::Error)]</code><small>enum 定義變體，thiserror 派生 Display + Error</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>except (IOError, ValueError) as e:</code><small>多種例外型別用 tuple 攔截</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>?</code> 配合 <code>From</code> trait 自動轉換錯誤型別<small>或用 anyhow::Error 統一應用層所有錯誤</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>Result&lt;T, E&gt;——可恢復錯誤的型別</h3>
+      <p><code>Result&lt;T, E&gt;</code> 是 Rust 標準的錯誤處理載體：<b><code>Ok(v)</code></b> 代表成功並攜帶值，<b><code>Err(e)</code></b> 代表失敗並攜帶錯誤。凡是可能失敗的函式都應回傳 <code>Result</code>，呼叫端必須明確處理兩條路徑。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">parse.py</span></div>
+<pre><span class="k">def</span> <span class="m">parse_age</span>(s: <span class="t">str</span>) -&gt; <span class="t">int</span>:
+    <span class="k">try</span>:
+        age = <span class="m">int</span>(s)
+        <span class="k">if</span> age &lt; <span class="n">0</span>:
+            <span class="k">raise</span> <span class="t">ValueError</span>(<span class="s">"age must be &gt;= 0"</span>)
+        <span class="k">return</span> age
+    <span class="k">except</span> <span class="t">ValueError</span> <span class="k">as</span> e:
+        <span class="k">raise</span>  <span class="c"># 再拋出</span>
+
+<span class="k">try</span>:
+    age = parse_age(<span class="s">"25"</span>)
+<span class="k">except</span> <span class="t">ValueError</span> <span class="k">as</span> e:
+    <span class="k">print</span>(f<span class="s">"Error: {e}"</span>)</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">use</span> std::num::<span class="t">ParseIntError</span>;
+
+<span class="k">fn</span> <span class="m">parse_age</span>(s: &amp;<span class="t">str</span>) -&gt; <span class="t">Result</span>&lt;<span class="t">u32</span>, <span class="t">ParseIntError</span>&gt; {
+    <span class="k">let</span> age: <span class="t">u32</span> = s.<span class="m">parse</span>()?;  <span class="c">// ? 傳播 ParseIntError</span>
+    <span class="c">// u32 已保證 &gt;= 0，無需額外檢查</span>
+    <span class="t">Ok</span>(age)
+}
+
+<span class="k">fn</span> <span class="m">main</span>() {
+    <span class="k">match</span> <span class="m">parse_age</span>(<span class="s">"25"</span>) {
+        <span class="t">Ok</span>(age) =&gt; <span class="m">println!</span>(<span class="s">"年齡：{age}"</span>),
+        <span class="t">Err</span>(e)  =&gt; <span class="m">println!</span>(<span class="s">"錯誤：{e}"</span>),
+    }
+}</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>? 運算子——優雅傳播錯誤</h3>
+      <p><code>?</code> 放在回傳 <code>Result</code> 或 <code>Option</code> 的表達式後面：若為 <code>Ok(v)</code> 則展開為 <code>v</code> 繼續執行；若為 <code>Err(e)</code> 則立即 <code>return Err(e.into())</code>（<code>into()</code> 自動呼叫 <code>From</code> 轉換錯誤型別）。<code>?</code> 讓多步驟可能失敗的邏輯讀起來像同步程式碼。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">沒有 ?（冗長）</span></div>
+<pre><span class="k">fn</span> <span class="m">read_number</span>(path: &amp;<span class="t">str</span>) -&gt; <span class="t">Result</span>&lt;<span class="t">i64</span>, <span class="t">Box</span>&lt;<span class="k">dyn</span> std::error::<span class="t">Error</span>&gt;&gt; {
+    <span class="k">let</span> content = <span class="k">match</span> std::fs::<span class="m">read_to_string</span>(path) {
+        <span class="t">Ok</span>(s) =&gt; s,
+        <span class="t">Err</span>(e) =&gt; <span class="k">return</span> <span class="t">Err</span>(<span class="t">Box</span>::<span class="m">new</span>(e)),
+    };
+    <span class="k">let</span> num = <span class="k">match</span> content.<span class="m">trim</span>().<span class="m">parse</span>::&lt;<span class="t">i64</span>&gt;() {
+        <span class="t">Ok</span>(n) =&gt; n,
+        <span class="t">Err</span>(e) =&gt; <span class="k">return</span> <span class="t">Err</span>(<span class="t">Box</span>::<span class="m">new</span>(e)),
+    };
+    <span class="t">Ok</span>(num)
+}</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">有 ?（簡潔）</span></div>
+<pre><span class="k">fn</span> <span class="m">read_number</span>(path: &amp;<span class="t">str</span>) -&gt; <span class="t">Result</span>&lt;<span class="t">i64</span>, <span class="t">Box</span>&lt;<span class="k">dyn</span> std::error::<span class="t">Error</span>&gt;&gt; {
+    <span class="k">let</span> content = std::fs::<span class="m">read_to_string</span>(path)?;
+    <span class="k">let</span> num = content.<span class="m">trim</span>().<span class="m">parse</span>::&lt;<span class="t">i64</span>&gt;()?;
+    <span class="t">Ok</span>(num)
+}
+
+<span class="c">// ? 在 Option 函式中也有效：None 時提前 return None</span>
+<span class="k">fn</span> <span class="m">first_char</span>(s: &amp;<span class="t">str</span>) -&gt; <span class="t">Option</span>&lt;<span class="t">char</span>&gt; {
+    <span class="k">let</span> first = s.<span class="m">chars</span>().<span class="m">next</span>()?;  <span class="c">// None 時立即回傳 None</span>
+    <span class="t">Some</span>(first.<span class="m">to_uppercase</span>().<span class="m">next</span>()?)
+}</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>panic! vs 可恢復——何時用哪個</h3>
+      <p><b><code>panic!</code></b> 用於「不可能發生的 bug」或「程式無法繼續」的情況，它會展開堆疊（或 abort）並印出訊息。<b><code>Result</code></b> 用於「預期中可能失敗」的場景，讓呼叫端決定如何回應。<b><code>unwrap</code> / <code>expect</code></b> 成功時展開 <code>Ok</code>，失敗時 panic——原型與測試可用，正式程式碼謹慎使用。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="c">// panic!：程式遇到無法恢復的狀態</span>
+<span class="k">fn</span> <span class="m">divide</span>(a: <span class="t">f64</span>, b: <span class="t">f64</span>) -&gt; <span class="t">f64</span> {
+    <span class="k">if</span> b == <span class="n">0.0</span> {
+        <span class="m">panic!</span>(<span class="s">"除數不能為零！"</span>);  <span class="c">// 是 bug，不是使用者錯誤</span>
+    }
+    a / b
+}
+
+<span class="c">// unwrap：測試/原型用，失敗時 panic</span>
+<span class="k">let</span> n: <span class="t">i32</span> = <span class="s">"42"</span>.<span class="m">parse</span>().<span class="m">unwrap</span>();
+
+<span class="c">// expect：比 unwrap 多一段說明訊息（panic 時印出）</span>
+<span class="k">let</span> n: <span class="t">i32</span> = <span class="s">"42"</span>.<span class="m">parse</span>().<span class="m">expect</span>(<span class="s">"輸入應為有效整數"</span>);
+
+<span class="c">// 正式程式：妥善處理，不 unwrap</span>
+<span class="k">match</span> <span class="s">"abc"</span>.<span class="m">parse</span>::&lt;<span class="t">i32</span>&gt;() {
+    <span class="t">Ok</span>(n)  =&gt; <span class="m">println!</span>(<span class="s">"解析成功：{n}"</span>),
+    <span class="t">Err</span>(e) =&gt; <span class="m">eprintln!</span>(<span class="s">"解析失敗：{e}"</span>),
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ unwrap 的取捨</div>
+        <p>在 Rust 社群，<code>unwrap</code> 不是絕對禁忌——測試、範例、或<b>你確定不可能失敗</b>的地方用它沒問題。但在處理使用者輸入、IO、網路的函式中，請用 <code>?</code> 或 <code>match</code> 妥善傳播錯誤，給呼叫端選擇空間。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>自訂錯誤——thiserror 與 anyhow</h3>
+      <p>庫（library）應定義<b>自訂 error enum</b> 讓呼叫端能精確比對；應用（binary/application）則適合用 <b><code>anyhow</code></b> 統一所有錯誤型別，省去大量樣板。<b><code>thiserror</code></b> 用 derive macro 自動實作 <code>Display</code> 與 <code>std::error::Error</code>，消除手寫樣板。<code>ok_or</code> / <code>ok_or_else</code> 讓 <code>Option</code> 轉 <code>Result</code> 變得直觀。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">手寫自訂 error（不用 crate）</span></div>
+<pre><span class="k">use</span> std::{fmt, num::<span class="t">ParseIntError</span>};
+
+<span class="k">#[derive(Debug)]</span>
+<span class="k">enum</span> <span class="t">AppError</span> {
+    <span class="t">Parse</span>(<span class="t">ParseIntError</span>),
+    <span class="t">NegativeAge</span>,
+}
+
+<span class="k">impl</span> fmt::<span class="t">Display</span> <span class="k">for</span> <span class="t">AppError</span> {
+    <span class="k">fn</span> <span class="m">fmt</span>(&amp;<span class="n">self</span>, f: &amp;<span class="k">mut</span> fmt::<span class="t">Formatter</span>) -&gt; fmt::<span class="t">Result</span> {
+        <span class="k">match</span> <span class="n">self</span> {
+            <span class="t">Self</span>::<span class="t">Parse</span>(e) =&gt; <span class="m">write!</span>(f, <span class="s">"解析錯誤：{e}"</span>),
+            <span class="t">Self</span>::<span class="t">NegativeAge</span> =&gt; <span class="m">write!</span>(f, <span class="s">"年齡不能為負"</span>),
+        }
+    }
+}
+<span class="k">impl</span> std::error::<span class="t">Error</span> <span class="k">for</span> <span class="t">AppError</span> {}
+<span class="k">impl</span> <span class="t">From</span>&lt;<span class="t">ParseIntError</span>&gt; <span class="k">for</span> <span class="t">AppError</span> {
+    <span class="k">fn</span> <span class="m">from</span>(e: <span class="t">ParseIntError</span>) -&gt; <span class="t">Self</span> { <span class="t">Self</span>::<span class="t">Parse</span>(e) }
+}</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">thiserror（推薦）</span></div>
+<pre><span class="c">// Cargo.toml: thiserror = "2"</span>
+<span class="k">use</span> thiserror::<span class="t">Error</span>;
+
+<span class="k">#[derive(Debug, Error)]</span>
+<span class="k">enum</span> <span class="t">AppError</span> {
+    <span class="k">#[error(</span><span class="s">"解析錯誤：{0}"</span><span class="k">)]</span>
+    <span class="t">Parse</span>(#[from] std::num::<span class="t">ParseIntError</span>),
+    <span class="k">#[error(</span><span class="s">"年齡不能為負"</span><span class="k">)]</span>
+    <span class="t">NegativeAge</span>,
+}
+
+<span class="c">// ok_or：Option 轉 Result</span>
+<span class="k">fn</span> <span class="m">get_name</span>(names: &amp;[&amp;<span class="t">str</span>], i: usize) -&gt; <span class="t">Result</span>&lt;&amp;<span class="t">str</span>, <span class="t">AppError</span>&gt; {
+    names.<span class="m">get</span>(i)
+        .<span class="m">copied</span>()
+        .<span class="m">ok_or</span>(<span class="t">AppError</span>::<span class="t">NegativeAge</span>)
+}</pre>
+        </div>
+      </div>
+      <div class="keynote reveal">
+        <h3>// 一句話心法</h3>
+        <p><b>不要把錯誤藏起來——Rust 讓你把錯誤寫在型別簽名裡。</b> <code>Result&lt;T, E&gt;</code> 是合約：「這個函式可能失敗，失敗原因是 <code>E</code>。」呼叫端看到簽名就知道要處理什麼，不用讀文件、不用試跑才發現例外。<code>?</code> 讓傳播零成本，<code>thiserror</code> 讓定義零樣板——Rust 的錯誤處理一旦熟了，比 Python 的 try/except 更好追蹤。</p>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>寫函式 <code>fn parse_positive(s: &amp;str) -&gt; Result&lt;u32, String&gt;</code>：先用 <code>s.parse::&lt;i32&gt;()</code> 解析，解析失敗回 <code>Err("不是整數".to_string())</code>；值為負回 <code>Err("必須為正數".to_string())</code>；成功回 <code>Ok(value as u32)</code>。在 <code>main</code> 中用 <code>match</code> 分別測試「42」、「-5」、「abc」三種輸入。</li>
+        <li>寫函式 <code>fn read_and_double(path: &amp;str) -&gt; Result&lt;i64, Box&lt;dyn std::error::Error&gt;&gt;</code>：用 <code>std::fs::read_to_string</code> 讀檔，<code>trim().parse::&lt;i64&gt;()</code> 解析，回傳乘以 2 的結果——全程只用 <code>?</code>，不寫任何 <code>match</code>。</li>
+        <li>比較三種處理方式：<code>unwrap()</code>（輸入「abc」時直接 panic）、<code>expect("需要整數")</code>（panic 但有說明）、<code>unwrap_or(0)</code>（失敗給預設值）——各自呼叫一次並觀察行為差異。</li>
+        <li>用 <code>thiserror</code>（先 <code>cargo add thiserror</code>）定義 <code>enum ParseError { BadFormat(#[from] std::num::ParseIntError), OutOfRange(i64) }</code>，寫函式回傳 <code>Result&lt;u8, ParseError&gt;</code>：<code>?</code> 傳播解析錯誤，值超出 <code>0..=255</code> 時回傳 <code>OutOfRange</code>。</li>
+        <li>寫函式 <code>fn find_positive(nums: &amp;[i32]) -&gt; Option&lt;i32&gt;</code> 找第一個正數；在呼叫處用 <code>opt.ok_or("沒有正數")</code> 轉成 <code>Result&lt;i32, &amp;str&gt;</code>，再用 <code>?</code> 在另一個回傳 <code>Result</code> 的函式中傳播。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>?</code> 只能在回傳 <code>Result</code> 或 <code>Option</code> 的函式中使用——若在 <code>main</code> 中直接用 <code>?</code>，需把 main 簽名改為 <code>fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt;</code>，最後加 <code>Ok(())</code>。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d7c1"><span class="c-text">能寫出回傳 <code>Result&lt;T, E&gt;</code> 的函式，並用 <code>match</code> 在呼叫端處理 <code>Ok</code> / <code>Err</code> 兩條路徑</span></li>
+      <li class="check"><input type="checkbox" data-check="d7c2"><span class="c-text">理解 <code>?</code> 的展開語意（成功繼續、失敗提前 return），並用它串接多個可能失敗的呼叫</span></li>
+      <li class="check"><input type="checkbox" data-check="d7c3"><span class="c-text">說得出 <code>panic!</code> 與 <code>Result</code> 的使用時機，知道 <code>unwrap</code> / <code>expect</code> 適合與不適合的場景</span></li>
+      <li class="check"><input type="checkbox" data-check="d7c4"><span class="c-text">用 <code>thiserror</code> 定義過自訂 error enum，或手寫 <code>impl std::error::Error</code></span></li>
+      <li class="check"><input type="checkbox" data-check="d7c5"><span class="c-text">能用 <code>Option::ok_or</code> / <code>ok_or_else</code> 把 <code>Option</code> 轉成 <code>Result</code> 並接 <code>?</code> 傳播</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://doc.rust-lang.org/book/ch09-00-error-handling.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Rust Book · Ch 9 Error Handling</div>
+        <div class="r-desc">panic vs Result、? 運算子、自訂 error 的官方完整說明</div>
+      </a>
+      <a href="https://github.com/dtolnay/thiserror" target="_blank" rel="noopener">
+        <div class="r-kind">Crate</div>
+        <div class="r-title">thiserror</div>
+        <div class="r-desc">庫作者首選：derive macro 自動實作 Error + Display + From</div>
+      </a>
+      <a href="https://github.com/dtolnay/anyhow" target="_blank" rel="noopener">
+        <div class="r-kind">Crate</div>
+        <div class="r-title">anyhow</div>
+        <div class="r-desc">應用層首選：統一所有錯誤型別，Context trait 讓錯誤更易讀</div>
+      </a>
+      <a href="https://rustlings.cool/" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">Rustlings · error_handling</div>
+        <div class="r-desc">搭配 error_handling 系列練習題，鞏固 Result 與 ? 的肌肉記憶</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-06.html"><span class="dir">← 上一天</span><span class="pg-title">Day 06 · 集合與字串</span></a>
+      <a class="next" href="day-08.html"><span class="dir">下一天 →</span><span class="pg-title">Day 08 · trait 與泛型</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 07 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

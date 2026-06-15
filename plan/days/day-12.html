@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 12 · 模組、crate 與專案結構 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-12">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 2 · 進階特性</span>
+      <span class="sep">/</span>
+      <b>Day 12</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-11.html">← Day 11</a>
+      <a href="day-13.html">Day 13 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 12 / 30</span>
+      <span class="week-pill">Week 2 · 工程習慣</span>
+    </div>
+    <h1 class="day-title reveal">模組、crate 與專案結構</h1>
+    <p class="lede reveal">Rust 用 <b>module 系統</b>與 <b>Cargo</b> 組織程式；可見性預設私有，<b>pub</b> 才對外開放。了解 mod、crate、workspace 讓你的專案從單檔腳本長成可維護的工程。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">mod</span>
+      <span class="chip">crate</span>
+      <span class="chip">workspace</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>mod</code> 宣告模組，理解 Rust 如何將 <code>foo.rs</code> / <code>foo/mod.rs</code> 對應到模組樹。</li>
+      <li>用 <code>pub</code>、<code>pub(crate)</code> 控制可見性，設計清晰的公開 API。</li>
+      <li>用 <code>use</code> 引入路徑，以 <code>as</code> 別名、巢狀 <code>use</code>、<code>pub use</code> 重匯出整理引入。</li>
+      <li>分清 crate（編譯單元）、package（Cargo 管理單位）、workspace（多 crate 協作）的層次。</li>
+      <li>用 <code>lib.rs</code> + <code>main.rs</code> 建立同時有 library 與 binary 的常見專案佈局。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 模組系統與 Rust 有直接對應，但可見性規則相反——Rust 預設私有。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>mypackage/__init__.py</code><small>package 入口，可控制 __all__</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>src/lib.rs</code> 或 <code>src/mymod/mod.rs</code><small>crate root 或子模組入口</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>from mymod import Foo</code><small>顯式引入</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>use crate::mymod::Foo;</code><small>use 引入路徑</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>_private（慣例）</code><small>底線前綴為私有慣例，語言不強制</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>預設私有；pub 才公開</code><small>編譯器強制執行，非慣例</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>pip install / PyPI</code><small>外部相依</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>cargo add / crates.io</code><small>Cargo.toml 管理，Cargo.lock 鎖版本</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>module 系統——mod 與檔案對應</h3>
+      <p>Rust 的模組樹從 crate root（<code>src/lib.rs</code> 或 <code>src/main.rs</code>）展開。<code>mod foo;</code> 告訴編譯器去找 <code>src/foo.rs</code> 或 <code>src/foo/mod.rs</code>。路徑用 <code>crate::</code>（絕對）、<code>super::</code>（上層）、<code>self::</code>（當前層）導航。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">專案佈局</span></div>
+<pre>src/
+  main.rs      <span class="c"># crate root（binary）</span>
+  lib.rs       <span class="c"># crate root（library）</span>
+  math/
+    mod.rs     <span class="c"># math 模組入口</span>
+    calc.rs    <span class="c"># math::calc 子模組</span>
+  utils.rs     <span class="c"># utils 模組</span></pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/lib.rs</span></div>
+<pre><span class="c">// 宣告子模組——編譯器找對應檔案</span>
+<span class="k">mod</span> math;       <span class="c">// 載入 src/math/mod.rs</span>
+<span class="k">pub mod</span> utils;  <span class="c">// 公開的 utils 模組</span>
+
+<span class="c">// 在 math/mod.rs 內</span>
+<span class="k">pub mod</span> calc;   <span class="c">// 載入 src/math/calc.rs</span>
+
+<span class="c">// 絕對路徑 vs 相對路徑</span>
+<span class="k">use</span> <span class="t">crate</span>::utils::helper;    <span class="c">// 絕對</span>
+<span class="k">use</span> <span class="k">super</span>::sibling::thing;   <span class="c">// 上層</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>可見性——pub、pub(crate)、預設私有</h3>
+      <p>Rust 的可見性是<b>最小權限原則</b>的語言內建支援。預設只有同模組（及子模組）可見；<code>pub</code> 對所有人開放；<code>pub(crate)</code> 只在同一 crate 內可見，是封裝內部細節的好工具。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">module.py</span></div>
+<pre><span class="c"># 慣例私有，但可強制存取</span>
+<span class="k">def</span> <span class="m">_internal</span>():
+    <span class="k">pass</span>
+
+<span class="k">def</span> <span class="m">public_api</span>():
+    <span class="k">pass</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">src/module.rs</span></div>
+<pre><span class="c">// 編譯器強制，外部完全存取不到</span>
+<span class="k">fn</span> <span class="m">internal</span>() {}
+
+<span class="c">// 僅同一 crate 可見</span>
+<span class="k">pub</span>(<span class="k">crate</span>) <span class="k">fn</span> <span class="m">crate_internal</span>() {}
+
+<span class="c">// 對外公開</span>
+<span class="k">pub fn</span> <span class="m">public_api</span>() {}</pre>
+        </div>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ struct 欄位預設也是私有</div>
+        <p>即使 <code>struct</code> 本身是 <code>pub</code>，欄位也各自私有，除非欄位也標 <code>pub</code>。這是 Rust 資料封裝的核心設計。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>use——引入、別名與重匯出</h3>
+      <p><code>use</code> 把路徑引入作用域。<code>as</code> 解決命名衝突；巢狀 <code>use</code> 減少重複；<code>pub use</code> 把內部路徑重匯出為公開 API（re-export），讓使用者不必知道內部模組結構。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/lib.rs</span></div>
+<pre><span class="c">// 基本引入</span>
+<span class="k">use</span> <span class="t">std</span>::<span class="t">collections</span>::<span class="t">HashMap</span>;
+
+<span class="c">// 別名——兩個型別名字撞了</span>
+<span class="k">use</span> <span class="t">std</span>::<span class="t">fmt</span>::<span class="t">Result</span> <span class="k">as</span> <span class="t">FmtResult</span>;
+<span class="k">use</span> <span class="t">std</span>::<span class="t">io</span>::<span class="t">Result</span> <span class="k">as</span> <span class="t">IoResult</span>;
+
+<span class="c">// 巢狀引入</span>
+<span class="k">use</span> <span class="t">std</span>::{<span class="t">cmp</span>::<span class="t">Ordering</span>, <span class="t">io</span>::<span class="t">BufRead</span>};
+
+<span class="c">// pub use：重匯出，讓外部可用 mycrate::Foo</span>
+<span class="k">mod</span> internal;
+<span class="k">pub use</span> internal::<span class="t">Foo</span>;  <span class="c">// 隱藏模組結構細節</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>crate / package / workspace</h3>
+      <p>三個層次容易混淆：<b>crate</b> 是 Rust 的編譯單位（一棵模組樹，可以是 library 或 binary）；<b>package</b> 是 Cargo 管理的單位，含一個 <code>Cargo.toml</code>，可包含多個 crate；<b>workspace</b> 是讓多個 package 共享 <code>Cargo.lock</code> 與相依的協作機制。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">workspace/Cargo.toml</span></div>
+<pre><span class="k">[workspace]</span>
+members = [
+    <span class="s">"crates/core"</span>,
+    <span class="s">"crates/cli"</span>,
+    <span class="s">"crates/server"</span>,
+]
+resolver = <span class="s">"2"</span></pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">lib + bin 雙結構（同一 package）</span></div>
+<pre>src/
+  lib.rs    <span class="c"># library crate（被測試、被其他 crate 引用）</span>
+  main.rs   <span class="c"># binary crate（呼叫 lib 的功能）</span></pre>
+      </div>
+      <p><code>features</code> 在 <code>Cargo.toml</code> 中用 <code>[features]</code> 定義條件編譯，讓一個 crate 支援多種組態而不增加強制相依。</p>
+    </div>
+
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>把前幾天的程式（例如 Day 09 的 <code>Stack</code>）拆分成至少兩個 module：<code>src/stack.rs</code> 與 <code>src/main.rs</code>，用 <code>mod stack;</code> 引入。</li>
+        <li>在 <code>stack.rs</code> 中，只把需要對外暴露的型別與函式加 <code>pub</code>，確認私有欄位無法從外部直接存取。</li>
+        <li>在 <code>src/lib.rs</code> 加入 <code>pub use</code> 重匯出，讓使用者可以直接用 <code>use mycrate::Stack</code> 而非 <code>use mycrate::stack::Stack</code>。</li>
+        <li>建立一個 <code>src/utils/mod.rs</code> 子模組，放一個輔助函式，練習 <code>crate::</code> 與 <code>super::</code> 路徑導航。</li>
+        <li>（選）在專案外建立一個 Cargo workspace，讓 <code>cli</code> binary crate 依賴 <code>core</code> library crate。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>Rust 2024 edition 中，<code>mod foo;</code> 對應的檔案是 <code>src/foo.rs</code>（扁平風格）或 <code>src/foo/mod.rs</code>（資料夾風格）二擇一。同一模組只能選一種，兩個同時存在編譯器會報錯。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d12c1"><span class="c-text">能說出 <code>mod foo;</code> 對應的兩種檔案位置（<code>foo.rs</code> vs <code>foo/mod.rs</code>）</span></li>
+      <li class="check"><input type="checkbox" data-check="d12c2"><span class="c-text">理解 Rust 預設私有，能正確用 <code>pub</code> / <code>pub(crate)</code> 控制可見性</span></li>
+      <li class="check"><input type="checkbox" data-check="d12c3"><span class="c-text">用過 <code>pub use</code> 重匯出，知道它能隱藏內部模組結構</span></li>
+      <li class="check"><input type="checkbox" data-check="d12c4"><span class="c-text">能分辨 crate / package / workspace 的層次關係</span></li>
+      <li class="check"><input type="checkbox" data-check="d12c5"><span class="c-text">成功把前幾天的程式拆成多個模組並讓 <code>cargo build</code> 通過</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://doc.rust-lang.org/book/ch07-00-managing-growing-projects-with-packages-crates-and-modules.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Rust Book — Ch.7 模組系統</div>
+        <div class="r-desc">package、crate、module、use 的完整官方說明</div>
+      </a>
+      <a href="https://doc.rust-lang.org/cargo/reference/workspaces.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Cargo Book — Workspaces</div>
+        <div class="r-desc">workspace 設定、共享相依、虛擬清單詳細說明</div>
+      </a>
+      <a href="https://doc.rust-lang.org/cargo/reference/features.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Cargo Book — Features</div>
+        <div class="r-desc">條件編譯、可選相依的 features 機制</div>
+      </a>
+      <a href="https://rust-lang.github.io/api-guidelines/" target="_blank" rel="noopener">
+        <div class="r-kind">Guide</div>
+        <div class="r-title">Rust API Guidelines</div>
+        <div class="r-desc">公開 API 設計的官方慣例，包含模組與可見性建議</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-11.html"><span class="dir">← 上一天</span><span class="pg-title">Day 11 · 智慧指標與內部可變性</span></a>
+      <a class="next" href="day-13.html"><span class="dir">下一天 →</span><span class="pg-title">Day 13 · 測試</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 12 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

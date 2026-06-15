@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 09 · 迭代器與閉包 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-09">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 2 · 進階特性</span>
+      <span class="sep">/</span>
+      <b>Day 09</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-08.html">← Day 08</a>
+      <a href="day-10.html">Day 10 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 09 / 30</span>
+      <span class="week-pill">Week 2 · 工程習慣</span>
+    </div>
+    <h1 class="day-title reveal">迭代器與閉包</h1>
+    <p class="lede reveal">投報率最高的一天——把你平常的 <b>comprehension / map / filter</b> 用 iterator 鏈寫出來，<b>零成本</b>又優雅。Rust 的迭代器是 lazy 的，不會產生中間集合，編譯後速度等同手寫迴圈。</p>
+    <div class="chips reveal">
+      <span class="chip star">Iterator</span>
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">closures</span>
+      <span class="chip">collect</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>寫閉包（<code>|x| ...</code>）並理解 <code>Fn</code> / <code>FnMut</code> / <code>FnOnce</code> 與環境捕獲。</li>
+      <li>說明 <code>Iterator</code> trait 的核心——<code>next()</code> 與 lazy 求值。</li>
+      <li>串接 adaptor（<code>map</code> / <code>filter</code> / <code>take</code> / <code>skip</code> / <code>zip</code> / <code>enumerate</code>）後用消費者（<code>collect</code> / <code>sum</code> / <code>fold</code> / <code>count</code>）收尾。</li>
+      <li>分清 <code>iter()</code>（借用）、<code>into_iter()</code>（取得所有權）、<code>iter_mut()</code>（可變借用）的語意。</li>
+      <li>用 <code>.collect::&lt;Result&lt;Vec&lt;_&gt;, E&gt;&gt;()</code> 短路聚合錯誤，以及 <code>collect</code> 成 <code>HashMap</code>。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 的 comprehension 與 lambda 在 Rust 有非常直接的對應——語法不同，語意幾乎一樣。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>[f(x) for x in xs]</code><small>list comprehension，產生新 list</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>xs.iter().map(f).collect::&lt;Vec&lt;_&gt;&gt;()</code><small>lazy 鏈 + 消費者，零中間集合</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>[x for x in xs if pred(x)]</code><small>filter comprehension</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>xs.iter().filter(|x| pred(x)).collect()</code><small>.filter() 接受回傳 bool 的閉包</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>lambda x: x * 2</code><small>匿名函式</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>|x| x * 2</code><small>閉包；自動推斷型別；可捕獲環境</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>sum(xs) / enumerate(xs)</code><small>內建函式</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>xs.iter().sum() / .enumerate()</code><small>Iterator 方法，直接鏈接</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>閉包（closures）</h3>
+      <p>閉包用 <code>|參數| 運算式</code> 定義，型別由編譯器推斷。根據如何捕獲環境，閉包會自動實作 <code>FnOnce</code>（所有閉包都有）、<code>FnMut</code>（可變借用環境）、<code>Fn</code>（不可變借用）。<code>move</code> 關鍵字強制取得所有權（跨執行緒傳遞時常用）。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span></div>
+<pre><span class="k">let</span> <span class="n">double</span> = |<span class="n">x</span>: <span class="t">i32</span>| <span class="n">x</span> * <span class="n">2</span>;   <span class="c">// 最簡單的閉包</span>
+<span class="m">println!</span>(<span class="s">"{}"</span>, <span class="m">double</span>(<span class="n">5</span>));        <span class="c">// 10</span>
+
+<span class="k">let</span> <span class="n">offset</span> = <span class="n">10</span>;
+<span class="k">let</span> <span class="n">add_offset</span> = |<span class="n">x</span>| <span class="n">x</span> + <span class="n">offset</span>;  <span class="c">// 借用環境中的 offset</span>
+
+<span class="c">// move 閉包：取得所有權，適合跨執行緒</span>
+<span class="k">let</span> <span class="n">msg</span> = <span class="t">String</span>::<span class="m">from</span>(<span class="s">"hi"</span>);
+<span class="k">let</span> <span class="n">greet</span> = <span class="k">move</span> || <span class="m">println!</span>(<span class="s">"{}"</span>, <span class="n">msg</span>);
+<span class="m">greet</span>();
+
+<span class="c">// FnMut：閉包修改捕獲的變數</span>
+<span class="k">let mut</span> <span class="n">count</span> = <span class="n">0</span>;
+<span class="k">let mut</span> <span class="n">inc</span> = || { <span class="n">count</span> += <span class="n">1</span>; <span class="n">count</span> };
+<span class="m">println!</span>(<span class="s">"{}"</span>, <span class="m">inc</span>());  <span class="c">// 1</span>
+<span class="m">println!</span>(<span class="s">"{}"</span>, <span class="m">inc</span>());  <span class="c">// 2</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>Iterator trait</h3>
+      <p><code>Iterator</code> 只要求實作一個方法：<code>next(&amp;mut self) -&gt; Option&lt;Self::Item&gt;</code>。回傳 <code>Some(item)</code> 表示有下一個，<code>None</code> 表示結束。<code>for</code> 迴圈實際上是對 <code>IntoIterator</code> 的語法糖——集合會自動轉成 iterator。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span></div>
+<pre><span class="c">// for 迴圈的等價寫法</span>
+<span class="k">let</span> <span class="n">v</span> = <span class="m">vec!</span>[<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>];
+
+<span class="c">// 寫法一：for 語法糖</span>
+<span class="k">for</span> <span class="n">x</span> <span class="k">in</span> &amp;<span class="n">v</span> {
+    <span class="m">println!</span>(<span class="s">"{x}"</span>);
+}
+
+<span class="c">// 寫法二：手動呼叫 next（等價）</span>
+<span class="k">let mut</span> <span class="n">iter</span> = <span class="n">v</span>.<span class="m">iter</span>();
+<span class="k">while let</span> <span class="t">Some</span>(<span class="n">x</span>) = <span class="n">iter</span>.<span class="m">next</span>() {
+    <span class="m">println!</span>(<span class="s">"{x}"</span>);
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>adaptor（lazy）vs 消費者</h3>
+      <p><b>Adaptor</b> 回傳另一個 iterator，本身是 lazy 的，不做任何計算：<code>map</code>、<code>filter</code>、<code>take</code>、<code>skip</code>、<code>zip</code>、<code>enumerate</code>、<code>flat_map</code>、<code>chain</code>。<b>消費者</b>驅動整條鏈實際執行：<code>collect</code>、<code>sum</code>、<code>count</code>、<code>fold</code>、<code>for_each</code>、<code>any</code>、<code>all</code>。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span></div>
+<pre><span class="n">nums</span> = [<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>, <span class="n">4</span>, <span class="n">5</span>]
+<span class="n">result</span> = [
+    <span class="n">x</span> * <span class="n">x</span>
+    <span class="k">for</span> <span class="n">x</span> <span class="k">in</span> <span class="n">nums</span>
+    <span class="k">if</span> <span class="n">x</span> % <span class="n">2</span> == <span class="n">0</span>
+]
+<span class="c"># [4, 16]</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span></div>
+<pre><span class="k">let</span> <span class="n">nums</span> = <span class="m">vec!</span>[<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>, <span class="n">4</span>, <span class="n">5</span>];
+<span class="k">let</span> <span class="n">result</span>: <span class="t">Vec</span>&lt;<span class="t">i32</span>&gt; = <span class="n">nums</span>.<span class="m">iter</span>()
+    .<span class="m">filter</span>(|&amp;&amp;<span class="n">x</span>| <span class="n">x</span> % <span class="n">2</span> == <span class="n">0</span>)
+    .<span class="m">map</span>(|&amp;<span class="n">x</span>| <span class="n">x</span> * <span class="n">x</span>)
+    .<span class="m">collect</span>();
+<span class="c">// [4, 16]</span></pre>
+        </div>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">常用消費者</span></div>
+<pre><span class="k">let</span> <span class="n">v</span> = <span class="m">vec!</span>[<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>, <span class="n">4</span>, <span class="n">5</span>];
+
+<span class="k">let</span> <span class="n">total</span>: <span class="t">i32</span> = <span class="n">v</span>.<span class="m">iter</span>().<span class="m">sum</span>();                        <span class="c">// 15</span>
+<span class="k">let</span> <span class="n">cnt</span> = <span class="n">v</span>.<span class="m">iter</span>().<span class="m">filter</span>(|&amp;&amp;<span class="n">x</span>| <span class="n">x</span> &gt; <span class="n">2</span>).<span class="m">count</span>();          <span class="c">// 3</span>
+<span class="k">let</span> <span class="n">product</span>: <span class="t">i32</span> = <span class="n">v</span>.<span class="m">iter</span>().<span class="m">fold</span>(<span class="n">1</span>, |<span class="n">acc</span>, &amp;<span class="n">x</span>| <span class="n">acc</span> * <span class="n">x</span>); <span class="c">// 120</span>
+
+<span class="k">for</span> (<span class="n">i</span>, <span class="n">x</span>) <span class="k">in</span> <span class="n">v</span>.<span class="m">iter</span>().<span class="m">enumerate</span>() {
+    <span class="m">println!</span>(<span class="s">"{i}: {x}"</span>);
+}
+
+<span class="k">let</span> <span class="n">pairs</span>: <span class="t">Vec</span>&lt;_&gt; = <span class="n">v</span>.<span class="m">iter</span>().<span class="m">zip</span>(<span class="n">v</span>.<span class="m">iter</span>().<span class="m">rev</span>()).<span class="m">collect</span>();</pre>
+      </div>
+      <div class="keynote">
+        <h3>// 零成本抽象</h3>
+        <p>Iterator 鏈在編譯後<b>與手寫迴圈一樣快</b>——Rust 編譯器會把整條 lazy 鏈融合成一個迴圈，不會有中間 Vec 的分配。這是「零成本抽象」的典型範例。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>iter / into_iter / iter_mut</h3>
+      <p>三種進入 iterator 的方式語意不同，選錯會被借用檢查器攔下：</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span></div>
+<pre><span class="k">let mut</span> <span class="n">v</span> = <span class="m">vec!</span>[<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>];
+
+<span class="c">// iter()      → 借用元素 (&amp;T)，v 之後仍可用</span>
+<span class="n">v</span>.<span class="m">iter</span>().<span class="m">for_each</span>(|<span class="n">x</span>| <span class="m">print!</span>(<span class="s">"{x} "</span>));
+
+<span class="c">// iter_mut()  → 可變借用 (&amp;mut T)，可在鏈中修改元素</span>
+<span class="n">v</span>.<span class="m">iter_mut</span>().<span class="m">for_each</span>(|<span class="n">x</span>| *<span class="n">x</span> *= <span class="n">2</span>);
+<span class="m">println!</span>(<span class="s">"{:?}"</span>, <span class="n">v</span>);  <span class="c">// [2, 4, 6]</span>
+
+<span class="c">// into_iter() → 取得所有權 (T)，v 之後不可再用</span>
+<span class="k">let</span> <span class="n">doubled</span>: <span class="t">Vec</span>&lt;<span class="t">i32</span>&gt; = <span class="n">v</span>.<span class="m">into_iter</span>().<span class="m">map</span>(|<span class="n">x</span>| <span class="n">x</span> + <span class="n">1</span>).<span class="m">collect</span>();
+
+<span class="c">// collect 成 HashMap</span>
+<span class="k">use</span> std::collections::<span class="t">HashMap</span>;
+<span class="k">let</span> <span class="n">map</span>: <span class="t">HashMap</span>&lt;&amp;<span class="t">str</span>, <span class="t">i32</span>&gt; = [(<span class="s">"a"</span>, <span class="n">1</span>), (<span class="s">"b"</span>, <span class="n">2</span>)]
+    .<span class="m">into_iter</span>().<span class="m">collect</span>();
+
+<span class="c">// collect 成 Result&lt;Vec, E&gt;（任一失敗即短路）</span>
+<span class="k">let</span> <span class="n">strs</span> = <span class="m">vec!</span>[<span class="s">"1"</span>, <span class="s">"2"</span>, <span class="s">"3"</span>];
+<span class="k">let</span> <span class="n">nums</span>: <span class="t">Result</span>&lt;<span class="t">Vec</span>&lt;<span class="t">i32</span>&gt;, _&gt; = <span class="n">strs</span>.<span class="m">iter</span>()
+    .<span class="m">map</span>(|<span class="n">s</span>| <span class="n">s</span>.<span class="m">parse</span>::&lt;<span class="t">i32</span>&gt;())
+    .<span class="m">collect</span>();  <span class="c">// Ok(vec![1, 2, 3])</span></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>把下列 Python comprehension 改寫成 Rust iterator 鏈：<code>[x*x for x in range(1,11) if x%2==0]</code>——用 <code>(1..=10).filter(...).map(...).collect()</code>。</li>
+        <li>用 <code>filter + map + collect</code> 處理一個 <code>Vec&lt;&amp;str&gt;</code>，過濾掉空字串後轉成大寫 <code>String</code>。</li>
+        <li>用 <code>fold</code> 計算 <code>Vec&lt;i32&gt;</code> 的乘積（不用 <code>sum</code>），並與手寫 for 迴圈對比結果。</li>
+        <li>用 <code>enumerate</code> 印出每個元素的索引與值；再用 <code>zip</code> 把兩個 Vec 配對成 <code>Vec&lt;(&amp;i32, &amp;i32)&gt;</code>。</li>
+        <li>把 <code>Vec&lt;(&amp;str, i32)&gt;</code> 用 <code>into_iter().collect()</code> 轉成 <code>HashMap&lt;&amp;str, i32&gt;</code>，再查詢一個 key。</li>
+        <li>對 <code>vec!["1", "two", "3"]</code> 用 <code>.map(|s| s.parse::&lt;i32&gt;()).collect::&lt;Result&lt;Vec&lt;_&gt;, _&gt;&gt;()</code>，觀察 <code>Err</code> 如何短路整條鏈。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>filter</code> 的閉包接收的是 <code>&amp;&amp;T</code>（雙重借用），常見寫法是 <code>|&amp;&amp;x| x % 2 == 0</code> 或 <code>|x| **x % 2 == 0</code>。若型別推斷混亂，先標注 <code>let result: Vec&lt;i32&gt; = ...</code> 讓編譯器有更多資訊。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d9c1"><span class="c-text">能把 Python comprehension 直接改寫成 .iter().filter().map().collect()</span></li>
+      <li class="check"><input type="checkbox" data-check="d9c2"><span class="c-text">說得清 Fn / FnMut / FnOnce 的差別，以及何時需要 move 閉包</span></li>
+      <li class="check"><input type="checkbox" data-check="d9c3"><span class="c-text">知道 adaptor 是 lazy 的，消費者才真正驅動計算</span></li>
+      <li class="check"><input type="checkbox" data-check="d9c4"><span class="c-text">分得清 iter() / into_iter() / iter_mut() 的所有權語意</span></li>
+      <li class="check"><input type="checkbox" data-check="d9c5"><span class="c-text">成功 collect 成 HashMap，以及 collect 成 Result&lt;Vec, E&gt; 來短路錯誤</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://doc.rust-lang.org/book/ch13-00-functional-features.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Rust Book — Ch 13</div>
+        <div class="r-desc">閉包與迭代器的官方完整說明，本日核心章節</div>
+      </a>
+      <a href="https://rustlings.cool/" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">Rustlings — iterators / closures</div>
+        <div class="r-desc">推薦完成 iterators1–5 與 closures1–3，手感最快</div>
+      </a>
+      <a href="https://doc.rust-lang.org/std/iter/trait.Iterator.html" target="_blank" rel="noopener">
+        <div class="r-kind">API Docs</div>
+        <div class="r-title">std::iter::Iterator</div>
+        <div class="r-desc">所有 adaptor 與消費者的完整清單（約 70+ 個方法）</div>
+      </a>
+      <a href="https://doc.rust-lang.org/std/iter/index.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">std::iter 模組概覽</div>
+        <div class="r-desc">IntoIterator、FromIterator 等配套 trait 解說</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-08.html"><span class="dir">← 上一天</span><span class="pg-title">Day 08 · trait 與泛型</span></a>
+      <a class="next" href="day-10.html"><span class="dir">下一天 →</span><span class="pg-title">Day 10 · 生命週期</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 09 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

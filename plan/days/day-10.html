@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 10 · 生命週期 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-10">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 2 · 進階特性</span>
+      <span class="sep">/</span>
+      <b>Day 10</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-09.html">← Day 09</a>
+      <a href="day-11.html">Day 11 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 10 / 30</span>
+      <span class="week-pill">Week 2 · 工程習慣</span>
+    </div>
+    <h1 class="day-title reveal">生命週期</h1>
+    <p class="lede reveal">另一個 Rust 門檻——<b>生命週期標註</b>讓借用檢查器確認參考不會懸空。好消息是：<b>多數時候編譯器會自動推斷</b>，你只需要在它推斷不來的地方親手標注。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">lifetimes</span>
+      <span class="chip">'a</span>
+      <span class="chip">borrow checker</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>解釋<b>生命週期</b>的概念：參考的有效範圍，以及為何 Rust 需要在編譯期確認它。</li>
+      <li>在函式簽章中標注 <code>'a</code>，讓編譯器知道輸入與輸出參考的壽命關係。</li>
+      <li>定義持有參考的 <code>struct</code>，並正確標注生命週期參數。</li>
+      <li>說明<b>省略規則</b>（lifetime elision）讓多數情況不需手寫標注的原因。</li>
+      <li>理解 <code>'static</code> 的含義，以及何時（不）該用它。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <div class="note reveal">
+      <div class="n">ⓘ 這個概念在 Python 沒有直接對應</div>
+      <p>Python 有垃圾回收器（GC），物件的壽命由 reference counting + GC 在執行期決定，你不需要（也無法）明確表達「這個參考必須活得比那個物件短」。Rust 沒有 GC，改由<b>編譯期借用檢查器</b>靜態驗證所有參考的有效範圍，確保絕不存取已釋放的記憶體。生命週期標注就是你與編譯器溝通這個壽命關係的語言。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>為何需要生命週期——防止懸空參考</h3>
+      <p>Rust 最核心的安全保證：<b>參考必須永遠指向有效的資料</b>。若函式回傳一個指向已銷毀資料的參考，編譯器必須拒絕。以下是典型的懸空參考，在 Python 中不會報錯，在 Rust 中<b>編譯失敗</b>：</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">dangling.py（執行期才出問題）</span></div>
+<pre><span class="k">def</span> <span class="m">make_ref</span>():
+    <span class="n">data</span> = [<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>]
+    <span class="k">return</span> <span class="n">data</span>  <span class="c"># GC 保留物件，安全</span>
+
+<span class="n">r</span> = <span class="m">make_ref</span>()
+<span class="m">print</span>(<span class="n">r</span>)  <span class="c"># OK，Python GC 管理壽命</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">dangling.rs（編譯失敗）</span></div>
+<pre><span class="k">fn</span> <span class="m">dangle</span>() -&gt; &amp;<span class="t">String</span> {   <span class="c">// 編譯錯誤！</span>
+    <span class="k">let</span> <span class="n">s</span> = <span class="t">String</span>::<span class="m">from</span>(<span class="s">"hi"</span>);
+    &amp;<span class="n">s</span>
+    <span class="c">// s 在此銷毀，參考無效</span>
+}
+<span class="c">// 正確做法：回傳 String（所有權）</span>
+<span class="k">fn</span> <span class="m">no_dangle</span>() -&gt; <span class="t">String</span> {
+    <span class="t">String</span>::<span class="m">from</span>(<span class="s">"hi"</span>)
+}</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>函式生命週期標注</h3>
+      <p>當函式接收多個參考並回傳參考時，編譯器無法自動推斷輸出的壽命與哪個輸入相關——這時需要手動標注 <code>'a</code>，告訴編譯器「回傳的參考壽命與輸入同短」。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span></div>
+<pre><span class="c">// 沒有標注會編譯失敗：編譯器不知道回傳的是 x 還是 y 的參考</span>
+<span class="k">fn</span> <span class="m">longest</span>&lt;<span class="s">'a</span>&gt;(
+    <span class="n">x</span>: &amp;<span class="s">'a</span> <span class="t">str</span>,
+    <span class="n">y</span>: &amp;<span class="s">'a</span> <span class="t">str</span>,
+) -&gt; &amp;<span class="s">'a</span> <span class="t">str</span> {
+    <span class="k">if</span> <span class="n">x</span>.<span class="m">len</span>() &gt; <span class="n">y</span>.<span class="m">len</span>() { <span class="n">x</span> } <span class="k">else</span> { <span class="n">y</span> }
+}
+
+<span class="k">fn</span> <span class="m">main</span>() {
+    <span class="k">let</span> <span class="n">s1</span> = <span class="t">String</span>::<span class="m">from</span>(<span class="s">"long string"</span>);
+    <span class="k">let</span> <span class="n">result</span>;
+    {
+        <span class="k">let</span> <span class="n">s2</span> = <span class="t">String</span>::<span class="m">from</span>(<span class="s">"xy"</span>);
+        <span class="n">result</span> = <span class="m">longest</span>(<span class="n">s1</span>.<span class="m">as_str</span>(), <span class="n">s2</span>.<span class="m">as_str</span>());
+        <span class="m">println!</span>(<span class="s">"{result}"</span>);   <span class="c">// OK：result 在 s2 有效時使用</span>
+    }
+    <span class="c">// println!("{result}"); // 這行在此處會編譯失敗：s2 已銷毀</span>
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 'a 的語意</div>
+        <p><code>'a</code> 不是你在「設定」壽命長短，你只是在<b>描述輸入與輸出的壽命關係</b>：回傳的參考壽命不能超過兩個輸入中較短的那個。編譯器根據這個宣告，在呼叫端驗證實際使用是否安全。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>struct 持有參考</h3>
+      <p>若 struct 的欄位是參考，必須標注生命週期參數，確保 struct 實例的壽命不超過它所借用的資料。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span></div>
+<pre><span class="c">// struct 持有 &amp;str，需標注 'a</span>
+<span class="k">struct</span> <span class="t">Excerpt</span>&lt;<span class="s">'a</span>&gt; {
+    <span class="n">part</span>: &amp;<span class="s">'a</span> <span class="t">str</span>,
+}
+
+<span class="k">impl</span>&lt;<span class="s">'a</span>&gt; <span class="t">Excerpt</span>&lt;<span class="s">'a</span>&gt; {
+    <span class="k">fn</span> <span class="m">announce</span>(&amp;<span class="k">self</span>) {
+        <span class="m">println!</span>(<span class="s">"Excerpt: {}"</span>, <span class="k">self</span>.<span class="n">part</span>);
+    }
+}
+
+<span class="k">fn</span> <span class="m">main</span>() {
+    <span class="k">let</span> <span class="n">novel</span> = <span class="t">String</span>::<span class="m">from</span>(<span class="s">"Call me Ishmael. Some years ago..."</span>);
+    <span class="k">let</span> <span class="n">first</span> = <span class="n">novel</span>.<span class="m">split</span>(<span class="s">'.'</span>).<span class="m">next</span>().<span class="m">unwrap</span>();
+    <span class="k">let</span> <span class="n">exc</span> = <span class="t">Excerpt</span> { <span class="n">part</span>: <span class="n">first</span> };
+    <span class="n">exc</span>.<span class="m">announce</span>();
+    <span class="c">// exc 與 novel 在同一作用域，所以安全</span>
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>省略規則與 'static</h3>
+      <p>Rust 有三條<b>省略規則</b>（elision rules）讓常見情況不需手寫標注：(1) 每個輸入參考各自獨立的生命週期；(2) 若只有一個輸入參考，其壽命套用到所有輸出；(3) 若有 <code>&amp;self</code> / <code>&amp;mut self</code>，其壽命套用到所有輸出。<code>'static</code> 代表整個程式執行期間都有效，字串字面值（<code>"hello"</code>）永遠是 <code>&amp;'static str</code>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span></div>
+<pre><span class="c">// 省略規則讓這個函式不需手寫 'a</span>
+<span class="k">fn</span> <span class="m">first_word</span>(<span class="n">s</span>: &amp;<span class="t">str</span>) -&gt; &amp;<span class="t">str</span> {
+    <span class="k">let</span> <span class="n">bytes</span> = <span class="n">s</span>.<span class="m">as_bytes</span>();
+    <span class="k">for</span> (<span class="n">i</span>, &amp;<span class="n">byte</span>) <span class="k">in</span> <span class="n">bytes</span>.<span class="m">iter</span>().<span class="m">enumerate</span>() {
+        <span class="k">if</span> <span class="n">byte</span> == <span class="n">b</span><span class="s">' '</span> { <span class="k">return</span> &amp;<span class="n">s</span>[..<span class="n">i</span>]; }
+    }
+    &amp;<span class="n">s</span>[..]
+}
+<span class="c">// 等價（完整標注）：</span>
+<span class="c">// fn first_word&lt;'a&gt;(s: &amp;'a str) -&gt; &amp;'a str</span>
+
+<span class="c">// 字串字面值：'static</span>
+<span class="k">let</span> <span class="n">s</span>: &amp;<span class="s">'static</span> <span class="t">str</span> = <span class="s">"hello, world"</span>;  <span class="c">// 存在整個程式期間</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 安心提示：90% 的程式碼不用手寫生命週期</div>
+        <p>真正需要手動標注 <code>'a</code> 的情況主要是：函式回傳參考且有多個輸入參考、或 struct 持有參考欄位。日常 CRUD 邏輯幾乎碰不到。遇到編譯錯誤時，先讀錯誤訊息——Rust 的錯誤訊息通常會直接告訴你缺少哪個標注，甚至給出建議修正。</p>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>生命週期不是 Rust 發明的新概念，每個程式語言的變數都有壽命——只是 Python 讓 GC 在背後管，你感覺不到。Rust 把它<b>放到型別系統前台</b>，讓你在編譯期就確認安全，付出的代價是少量標注，換到的是零執行期記憶體錯誤。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>實作需要 <code>'a</code> 標注的 <code>longest</code> 函式，分別用兩個壽命不同的字串呼叫，觀察哪種呼叫方式會讓編譯器報錯。</li>
+        <li>定義 <code>struct Highlight&lt;'a&gt; { quote: &amp;'a str }</code>，加上 <code>impl</code> 區塊與方法，確保能正確編譯並執行。</li>
+        <li>寫一個只有一個 <code>&amp;str</code> 輸入的函式，<b>不加</b>生命週期標注，確認省略規則讓它通過編譯。再用完整標注版寫一遍，比較兩者等價。</li>
+        <li>刻意製造懸空參考（在內層作用域建立 <code>String</code>，在外層嘗試回傳其 <code>&amp;str</code>），閱讀並理解編譯器的錯誤訊息，找出 <code>borrowed value does not live long enough</code> 的位置。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>看不懂生命週期錯誤時，試試 <code>cargo explain Exxxx</code>（把錯誤碼填進去）或直接在 RustRover/VS Code 懸停在錯誤上，IDE 會顯示更詳細的解說。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d10c1"><span class="c-text">能用自己的話解釋為何 Rust 需要生命週期（對比 Python 的 GC）</span></li>
+      <li class="check"><input type="checkbox" data-check="d10c2"><span class="c-text">能寫出 longest&lt;'a&gt; 函式並正確標注輸入與輸出的 'a</span></li>
+      <li class="check"><input type="checkbox" data-check="d10c3"><span class="c-text">能定義持有 &amp;str 的 struct 並加上生命週期參數</span></li>
+      <li class="check"><input type="checkbox" data-check="d10c4"><span class="c-text">說得出三條省略規則各自適用的情境</span></li>
+      <li class="check"><input type="checkbox" data-check="d10c5"><span class="c-text">製造懸空參考並看懂編譯器的錯誤訊息，知道如何修正</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://doc.rust-lang.org/book/ch10-03-lifetime-syntax.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Rust Book — Ch 10.3</div>
+        <div class="r-desc">Validating References with Lifetimes，官方最詳盡的生命週期解說</div>
+      </a>
+      <a href="https://github.com/pretzelhammer/rust-blog/blob/master/posts/common-rust-lifetime-misconceptions.md" target="_blank" rel="noopener">
+        <div class="r-kind">Blog</div>
+        <div class="r-title">Common Rust Lifetime Misconceptions</div>
+        <div class="r-desc">破解最常見的 9 個生命週期誤解，強烈推薦讀完</div>
+      </a>
+      <a href="https://doc.rust-lang.org/nomicon/lifetimes.html" target="_blank" rel="noopener">
+        <div class="r-kind">Advanced</div>
+        <div class="r-title">The Rustonomicon — Lifetimes</div>
+        <div class="r-desc">進階原理（variance、subtyping），現在看不懂先收藏，未來再回來</div>
+      </a>
+      <a href="https://rustlings.cool/" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">Rustlings — lifetimes</div>
+        <div class="r-desc">lifetimes1–3 練習，用動手改錯來建立生命週期直覺</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-09.html"><span class="dir">← 上一天</span><span class="pg-title">Day 09 · 迭代器與閉包</span></a>
+      <a class="next" href="day-11.html"><span class="dir">下一天 →</span><span class="pg-title">Day 11 · 智慧指標與內部可變性</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 10 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 21 · 專案核心 endpoints — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-21">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 3 · Web 後端</span>
+      <span class="sep">/</span>
+      <b>Day 21</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-20.html">← Day 20</a>
+      <a href="day-22.html">Day 22 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 21 / 30</span>
+      <span class="week-pill">Week 3 · 你的主場</span>
+    </div>
+    <h1 class="day-title reveal">專案核心 endpoints</h1>
+    <p class="lede reveal">把 capstone 核心做出來——<b>Product / Inventory / Order</b> 三聚合，建立訂單時用 <b>sqlx 交易</b>扣庫存，庫存不足回 <b>409 Conflict</b>，列表支援分頁與過濾。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">REST</span>
+      <span class="chip">pagination</span>
+      <span class="chip">filtering</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>設計 <code>products</code>、<code>inventory</code>、<code>orders</code>、<code>order_items</code> 四張資料表與對應 Rust struct。</li>
+      <li>實作 <code>POST /orders</code>：service 層用 sqlx <b>交易</b>完成「檢查庫存→建單→扣庫存」，任一步失敗自動 rollback。</li>
+      <li>庫存不足時回傳 <code>409 Conflict</code>，透過 <code>AppError::Conflict</code> + <code>IntoResponse</code> 實作。</li>
+      <li>實作 <code>GET /products</code> 支援 <code>?page=&amp;per_page=&amp;name=&amp;category=</code> 分頁過濾，回傳含 <code>total</code> 的 DTO。</li>
+      <li>理解各 REST 狀態碼的語義：<code>201 Created</code> + <code>Location</code>、<code>404</code>、<code>409</code>、<code>400</code>。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">整合前面所學</h2>
+    <div class="note reveal">
+      <div class="n">ⓘ 今天是整合日</div>
+      <p>今天偏向實作，沒有新的語法對應表。你會把前面學到的 <b>axum routing</b>（Day 17–18）、<b>sqlx 交易</b>（Day 19）、<b>分層架構與 AppError</b>（Day 20）全部接在一起，做出有真實業務邏輯的 API。重點在於把這些零件組合成可運作的系統，而不是學新語法。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>領域模型與資料表設計</h3>
+      <p><b>Product</b> 是商品主檔；<b>Inventory</b> 記錄每個商品的現有庫存量（1-to-1 or 1-to-many by location）；<b>Order</b> 是訂單頭，<b>OrderItem</b> 是明細行。sqlx 的 <code>FromRow</code> 讓查詢結果直接反序列化成 struct。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">SQL (migrations/001_init.sql)</span></div>
+<pre>CREATE TABLE products (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    name      TEXT    NOT NULL,
+    category  TEXT    NOT NULL,
+    price     REAL    NOT NULL CHECK(price &gt;= 0),
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE inventory (
+    product_id INTEGER PRIMARY KEY REFERENCES products(id),
+    quantity   INTEGER NOT NULL CHECK(quantity &gt;= 0)
+);
+
+CREATE TABLE orders (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    status     TEXT NOT NULL DEFAULT 'pending',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE order_items (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id   INTEGER NOT NULL REFERENCES orders(id),
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    quantity   INTEGER NOT NULL CHECK(quantity &gt; 0),
+    unit_price REAL    NOT NULL
+);</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/models.rs</span></div>
+<pre><span class="k">use</span> serde::{Deserialize, Serialize};
+<span class="k">use</span> sqlx::FromRow;
+
+<span class="k">#[derive(Debug, Serialize, FromRow)]</span>
+<span class="k">pub struct</span> <span class="t">Product</span> {
+    <span class="k">pub</span> id: <span class="t">i64</span>,
+    <span class="k">pub</span> name: <span class="t">String</span>,
+    <span class="k">pub</span> category: <span class="t">String</span>,
+    <span class="k">pub</span> price: <span class="t">f64</span>,
+}
+
+<span class="k">#[derive(Debug, Deserialize)]</span>
+<span class="k">pub struct</span> <span class="t">CreateOrderRequest</span> {
+    <span class="k">pub</span> items: <span class="t">Vec</span>&lt;<span class="t">OrderItemInput</span>&gt;,
+}
+
+<span class="k">#[derive(Debug, Deserialize)]</span>
+<span class="k">pub struct</span> <span class="t">OrderItemInput</span> {
+    <span class="k">pub</span> product_id: <span class="t">i64</span>,
+    <span class="k">pub</span> quantity: <span class="t">i64</span>,
+}
+
+<span class="k">#[derive(Debug, Serialize)]</span>
+<span class="k">pub struct</span> <span class="t">PagedProducts</span> {
+    <span class="k">pub</span> data: <span class="t">Vec</span>&lt;<span class="t">Product</span>&gt;,
+    <span class="k">pub</span> total: <span class="t">i64</span>,
+    <span class="k">pub</span> page: <span class="t">i64</span>,
+    <span class="k">pub</span> per_page: <span class="t">i64</span>,
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>建立訂單：交易扣庫存</h3>
+      <p>建立訂單必須是原子操作：檢查每個品項庫存是否足夠 → 建立 Order 頭 → 插入 OrderItem → 扣庫存。任何一步失敗，<code>tx.rollback()</code> 會自動被呼叫（<code>?</code> 提前返回時 <code>Transaction</code> 的 <code>Drop</code> 實作負責 rollback）。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/services/order.rs</span></div>
+<pre><span class="k">use</span> sqlx::SqlitePool;
+<span class="k">use crate</span>::{error::AppError, models::{CreateOrderRequest, OrderItemInput}};
+
+<span class="k">pub async fn</span> <span class="m">create_order</span>(
+    db: &amp;<span class="t">SqlitePool</span>,
+    req: <span class="t">CreateOrderRequest</span>,
+) -> <span class="t">Result</span>&lt;<span class="t">i64</span>, <span class="t">AppError</span>&gt; {
+    <span class="k">let mut</span> tx = db.<span class="m">begin</span>().<span class="m">await</span>?;
+
+    <span class="c">// 1. 逐一檢查庫存</span>
+    <span class="k">for</span> item <span class="k">in</span> &amp;req.items {
+        <span class="k">let</span> row: (<span class="t">i64</span>,) = sqlx::<span class="m">query_as</span>(
+            <span class="s">"SELECT quantity FROM inventory WHERE product_id = ?"</span>,
+        )
+        .<span class="m">bind</span>(item.product_id)
+        .<span class="m">fetch_optional</span>(&amp;<span class="k">mut</span> *tx)
+        .<span class="m">await</span>?
+        .<span class="m">ok_or_else</span>(|| <span class="t">AppError</span>::<span class="t">NotFound</span>(
+            <span class="m">format!</span>(<span class="s">"product {} not found"</span>, item.product_id),
+        ))?;
+
+        <span class="k">if</span> row.<span class="n">0</span> &lt; item.quantity {
+            <span class="k">return</span> <span class="t">Err</span>(<span class="t">AppError</span>::<span class="t">Conflict</span>(<span class="m">format!</span>(
+                <span class="s">"insufficient stock for product {}"</span>,
+                item.product_id,
+            )));
+        }
+    }
+
+    <span class="c">// 2. 建立訂單頭</span>
+    <span class="k">let</span> order_id = sqlx::<span class="m">query</span>(
+        <span class="s">"INSERT INTO orders (status) VALUES ('pending')"</span>,
+    )
+    .<span class="m">execute</span>(&amp;<span class="k">mut</span> *tx)
+    .<span class="m">await</span>?
+    .last_insert_rowid();
+
+    <span class="c">// 3. 插入明細 + 扣庫存</span>
+    <span class="k">for</span> item <span class="k">in</span> &amp;req.items {
+        <span class="k">let</span> price: (<span class="t">f64</span>,) = sqlx::<span class="m">query_as</span>(
+            <span class="s">"SELECT price FROM products WHERE id = ?"</span>,
+        )
+        .<span class="m">bind</span>(item.product_id)
+        .<span class="m">fetch_one</span>(&amp;<span class="k">mut</span> *tx)
+        .<span class="m">await</span>?;
+
+        sqlx::<span class="m">query</span>(
+            <span class="s">"INSERT INTO order_items (order_id, product_id, quantity, unit_price)
+             VALUES (?, ?, ?, ?)"</span>,
+        )
+        .<span class="m">bind</span>(order_id).<span class="m">bind</span>(item.product_id)
+        .<span class="m">bind</span>(item.quantity).<span class="m">bind</span>(price.<span class="n">0</span>)
+        .<span class="m">execute</span>(&amp;<span class="k">mut</span> *tx).<span class="m">await</span>?;
+
+        sqlx::<span class="m">query</span>(
+            <span class="s">"UPDATE inventory SET quantity = quantity - ?
+             WHERE product_id = ?"</span>,
+        )
+        .<span class="m">bind</span>(item.quantity).<span class="m">bind</span>(item.product_id)
+        .<span class="m">execute</span>(&amp;<span class="k">mut</span> *tx).<span class="m">await</span>?;
+    }
+
+    tx.<span class="m">commit</span>().<span class="m">await</span>?;
+    <span class="t">Ok</span>(order_id)
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ Transaction 的 Drop 語義</div>
+        <p>若 <code>?</code> 提前返回，<code>tx</code> 會被 drop，SQLite 的交易自動 rollback，不需要手動呼叫 <code>tx.rollback()</code>。只有主動 <code>tx.commit().await?</code> 才會真正提交——這是 Rust 所有權系統幫你保證的安全性。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>分頁與過濾查詢</h3>
+      <p>列表 API 常需要分頁（<code>limit</code> / <code>offset</code>）和過濾（<code>name LIKE</code>、<code>category =</code>）。為了回傳 <code>total</code> 讓前端知道總筆數，需要跑兩條 query。axum 的 <code>Query</code> extractor 把 URL query string 直接反序列化成 struct。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/handlers/product.rs</span></div>
+<pre><span class="k">use</span> axum::extract::{Query, State};
+<span class="k">use</span> serde::Deserialize;
+
+<span class="k">#[derive(Debug, Deserialize)]</span>
+<span class="k">pub struct</span> <span class="t">ProductQuery</span> {
+    <span class="k">pub</span> page: <span class="t">Option</span>&lt;<span class="t">i64</span>&gt;,
+    <span class="k">pub</span> per_page: <span class="t">Option</span>&lt;<span class="t">i64</span>&gt;,
+    <span class="k">pub</span> name: <span class="t">Option</span>&lt;<span class="t">String</span>&gt;,
+    <span class="k">pub</span> category: <span class="t">Option</span>&lt;<span class="t">String</span>&gt;,
+}
+
+<span class="k">pub async fn</span> <span class="m">list_products</span>(
+    <span class="t">State</span>(state): <span class="t">State</span>&lt;<span class="t">SharedState</span>&gt;,
+    <span class="t">Query</span>(q): <span class="t">Query</span>&lt;<span class="t">ProductQuery</span>&gt;,
+) -> <span class="t">Result</span>&lt;<span class="t">Json</span>&lt;<span class="t">PagedProducts</span>&gt;, <span class="t">AppError</span>&gt; {
+    <span class="k">let</span> page = q.page.<span class="m">unwrap_or</span>(<span class="n">1</span>).max(<span class="n">1</span>);
+    <span class="k">let</span> per_page = q.per_page.<span class="m">unwrap_or</span>(<span class="n">20</span>).min(<span class="n">100</span>);
+    <span class="k">let</span> offset = (page - <span class="n">1</span>) * per_page;
+
+    <span class="k">let</span> result = <span class="k">crate</span>::services::product::<span class="m">list_paged</span>(
+        &amp;state.db, q.name, q.category, per_page, offset,
+    ).<span class="m">await</span>?;
+    <span class="t">Ok</span>(<span class="t">Json</span>(result))
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>REST 狀態碼與 handler</h3>
+      <p>語義正確的 HTTP 狀態碼讓 API 更可預測。<code>201 Created</code> 搭配 <code>Location</code> header 告訴呼叫方新資源在哪；<code>409 Conflict</code> 表示業務衝突（庫存不足）而非用戶端格式錯誤（<code>400</code>）。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/handlers/order.rs</span></div>
+<pre><span class="k">use</span> axum::{
+    extract::State,
+    http::{header, StatusCode},
+    response::{IntoResponse, Json},
+};
+
+<span class="k">pub async fn</span> <span class="m">create_order</span>(
+    <span class="t">State</span>(state): <span class="t">State</span>&lt;<span class="t">SharedState</span>&gt;,
+    <span class="t">Json</span>(req): <span class="t">Json</span>&lt;<span class="t">CreateOrderRequest</span>&gt;,
+) -> <span class="t">Result</span>&lt;<span class="k">impl</span> <span class="t">IntoResponse</span>, <span class="t">AppError</span>&gt; {
+    <span class="k">let</span> order_id = <span class="k">crate</span>::services::order::<span class="m">create_order</span>(
+        &amp;state.db, req,
+    ).<span class="m">await</span>?;
+
+    <span class="t">Ok</span>((
+        <span class="t">StatusCode</span>::<span class="t">CREATED</span>,
+        [(header::<span class="t">LOCATION</span>, <span class="m">format!</span>(<span class="s">"/orders/{}"</span>, order_id))],
+        <span class="t">Json</span>(<span class="m">serde_json::json!</span>({ <span class="s">"id"</span>: order_id })),
+    ))
+}</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/router.rs</span></div>
+<pre><span class="k">use</span> axum::{routing::{get, post}, Router};
+<span class="k">use crate</span>::{handlers, state::SharedState};
+
+<span class="k">pub fn</span> <span class="m">build</span>() -> <span class="t">Router</span>&lt;<span class="t">SharedState</span>&gt; {
+    <span class="t">Router</span>::<span class="m">new</span>()
+        .<span class="m">route</span>(<span class="s">"/products"</span>,
+            <span class="m">get</span>(handlers::product::<span class="m">list_products</span>)
+            .<span class="m">post</span>(handlers::product::<span class="m">create_product</span>))
+        .<span class="m">route</span>(<span class="s">"/products/:id"</span>,
+            <span class="m">get</span>(handlers::product::<span class="m">get_product</span>))
+        .<span class="m">route</span>(<span class="s">"/orders"</span>,
+            <span class="m">post</span>(handlers::order::<span class="m">create_order</span>))
+}</pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>建立 SQLite migration 檔，執行 <code>sqlx migrate run</code> 建出四張資料表，並手動 INSERT 幾筆商品與庫存初始資料。</li>
+        <li>實作 <code>POST /orders</code> service 層的交易邏輯：先用 SELECT 確認庫存足夠，再用一個交易完成建單 + 扣庫存；確認 <code>cargo check</code> 通過。</li>
+        <li>用 <code>curl</code> 或 HTTP 客戶端測試三個情境：成功建單（回 201 + Location）、庫存不足（回 409）、商品不存在（回 404）。</li>
+        <li>實作 <code>GET /products</code> 支援 <code>?page=1&amp;per_page=5&amp;category=electronics</code>，回傳包含 <code>total</code> 的 JSON 物件。</li>
+        <li>用兩個並發請求搶同一個庫存量為 1 的商品，確認只有一筆訂單成功（SQLite 的序列化保證）。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>庫存不足的 <code>AppError::Conflict</code> 要對應 <code>StatusCode::CONFLICT</code>（409）而不是 422 或 400——「格式正確但業務上不允許」正是 409 的使用情境。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d21c1"><span class="c-text">四張資料表建好，Rust struct 都有 <code>derive(FromRow)</code>，<code>cargo check</code> 通過</span></li>
+      <li class="check"><input type="checkbox" data-check="d21c2"><span class="c-text"><code>POST /orders</code> 成功時回 201 + Location header，庫存不足時回 409</span></li>
+      <li class="check"><input type="checkbox" data-check="d21c3"><span class="c-text">能說明為什麼交易中 <code>?</code> 提前返回不需要手動 rollback</span></li>
+      <li class="check"><input type="checkbox" data-check="d21c4"><span class="c-text"><code>GET /products?page=2&amp;per_page=5&amp;category=x</code> 回傳含 <code>total</code> 欄位的分頁 JSON</span></li>
+      <li class="check"><input type="checkbox" data-check="d21c5"><span class="c-text">所有 handler 的回傳型別都是 <code>Result&lt;..., AppError&gt;</code>，不含任何 <code>unwrap()</code></span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://docs.rs/sqlx/latest/sqlx/struct.Transaction.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">sqlx Transaction</div>
+        <div class="r-desc">begin / commit / rollback 與 Drop 語義</div>
+      </a>
+      <a href="https://docs.rs/axum/latest/axum/extract/struct.Query.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">axum Query extractor</div>
+        <div class="r-desc">URL query string 反序列化成 struct</div>
+      </a>
+      <a href="https://restfulapi.net/http-status-codes/" target="_blank" rel="noopener">
+        <div class="r-kind">Reference</div>
+        <div class="r-title">REST 狀態碼語義</div>
+        <div class="r-desc">201/400/404/409/500 的正確使用時機</div>
+      </a>
+      <a href="https://github.com/tokio-rs/axum/tree/main/examples" target="_blank" rel="noopener">
+        <div class="r-kind">Example</div>
+        <div class="r-title">axum official examples</div>
+        <div class="r-desc">crud、error-handling、sqlx 整合完整範例</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-20.html"><span class="dir">← 上一天</span><span class="pg-title">Day 20 · 分層與基礎建設</span></a>
+      <a class="next" href="day-22.html"><span class="dir">下一天 →</span><span class="pg-title">Day 22 · 驗證與一致的回應</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 21 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

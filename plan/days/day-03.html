@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 03 · 所有權 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-03">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 1 · 語言核心</span>
+      <span class="sep">/</span>
+      <b>Day 03</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-02.html">← Day 02</a>
+      <a href="day-04.html">Day 04 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 03 / 30</span>
+      <span class="week-pill">Week 1 · 建立 Rust 直覺</span>
+    </div>
+    <h1 class="day-title reveal">所有權</h1>
+    <p class="lede reveal">Rust 最核心、也是 Python 人最陌生的概念——沒有 <b>GC</b>，靠<b>編譯期所有權</b>管理記憶體。理解這一天，你就跨過了 Rust 最高的門檻。</p>
+    <div class="chips reveal">
+      <span class="chip star">ownership</span>
+      <span class="chip">move</span>
+      <span class="chip">Copy</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>背出並解釋 <b>ownership 三規則</b>，說明它如何取代 GC。</li>
+      <li>解釋 <b>move 語意</b>：為何 <code>let s2 = s1</code> 之後 <code>s1</code> 不能再用。</li>
+      <li>分辨 <b>Copy 型別</b>（整數、bool、char 等）不 move，並能列舉例子。</li>
+      <li>理解 <code>.clone()</code> 是顯式深複製，知道何時需要它。</li>
+      <li>解釋函式呼叫如何轉移（或回傳）所有權，以及 <code>Drop</code> 何時被觸發。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 和 Rust 的記憶體模型根本不同——這個對照表幫你建立正確的心智模型。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>x = [1, 2, 3]</code><small>變數是參考，GC 追蹤參考計數，自動釋放</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>let x = vec![1, 2, 3];</code><small>值有唯一 owner；owner 離開作用域，記憶體立即釋放</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>y = x  # 共享同一物件</code><small>兩個名字指向同一物件，GC 計數 +1</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>let y = x;  // move</code><small>所有權移到 y；x 失效，不可再用</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>import copy; y = copy.deepcopy(x)</code><small>明確深複製</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>let y = x.clone();</code><small>明確深複製，x 仍有效</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>n = 42; m = n  # 兩個獨立整數</code><small>int 是不可變物件，賦值隱式複製值</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>let n = 42; let m = n; // Copy</code><small>整數實作 Copy：stack 複製，n 仍有效</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>所有權三規則</h3>
+      <p>整個 Rust 的記憶體安全建立在三條規則上，編譯器嚴格執行，零執行期開銷：</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">三規則</span></div>
+<pre><span class="c">// 1. 每個值有且只有一個 owner（擁有者）</span>
+<span class="c">// 2. 同一時間只能有一個 owner</span>
+<span class="c">// 3. 當 owner 離開作用域，值被自動 drop（釋放）</span>
+
+{
+    <span class="k">let</span> s = <span class="t">String</span>::<span class="m">from</span>(<span class="s">"hello"</span>);  <span class="c">// s 是 owner</span>
+    <span class="c">// 可以使用 s</span>
+}  <span class="c">// s 離開作用域 → 記憶體立即釋放，不需 GC</span></pre>
+      </div>
+      <p>這三條規則保證：沒有懸空指標（dangling pointer）、沒有 double free、沒有 use-after-free——這些是 C/C++ 最常見的記憶體漏洞。</p>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>Move 語意與 clone()</h3>
+      <p>堆積上的值（如 <code>String</code>、<code>Vec&lt;T&gt;</code>）在賦值或傳遞時會 <b>move</b>（轉移所有權），原變數立即失效。這避免了 double free（兩個 owner 各自釋放同一塊記憶體）。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">move 示範</span></div>
+<pre><span class="k">let</span> s1 = <span class="t">String</span>::<span class="m">from</span>(<span class="s">"hello"</span>);
+<span class="k">let</span> s2 = s1;   <span class="c">// s1 的所有權 move 到 s2</span>
+
+<span class="c">// println!("{s1}");  ← 編譯錯誤！s1 已失效</span>
+<span class="m">println!</span>(<span class="s">"{s2}"</span>);   <span class="c">// OK</span></pre>
+      </div>
+      <p>若需要兩個獨立的複本，用 <code>.clone()</code> 做<b>深複製</b>。<code>clone()</code> 是顯式的——看到它你就知道這裡有堆積分配發生：</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">clone 示範</span></div>
+<pre><span class="k">let</span> s1 = <span class="t">String</span>::<span class="m">from</span>(<span class="s">"hello"</span>);
+<span class="k">let</span> s2 = s1.<span class="m">clone</span>();  <span class="c">// 深複製，兩份獨立資料</span>
+
+<span class="m">println!</span>(<span class="s">"{s1} and {s2}"</span>);  <span class="c">// 兩個都可用</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>Copy 型別——Stack 上的值不 Move</h3>
+      <p>實作了 <code>Copy</code> trait 的型別在賦值時會<b>隱式複製 stack 上的資料</b>，原變數仍然有效。規則很簡單：<b>全部放在 stack 上、大小固定的簡單型別</b>都是 Copy。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">Copy 型別</span></div>
+<pre><span class="c">// Copy 型別：整數、浮點、bool、char、</span>
+<span class="c">//            元素全是 Copy 的固定大小 tuple/array</span>
+<span class="k">let</span> x: <span class="t">i32</span> = <span class="n">5</span>;
+<span class="k">let</span> y = x;  <span class="c">// stack 複製，x 仍有效</span>
+<span class="m">println!</span>(<span class="s">"{x} and {y}"</span>);  <span class="c">// 兩個都 OK</span>
+
+<span class="k">let</span> pair = (<span class="n">1</span><span class="t">u8</span>, <span class="k">true</span>);   <span class="c">// (u8, bool)：兩個成員都 Copy → tuple 也是 Copy</span>
+<span class="k">let</span> pair2 = pair;          <span class="c">// 複製，pair 仍有效</span>
+
+<span class="c">// 非 Copy：String、Vec&lt;T&gt;、Box&lt;T&gt; 等堆積資料</span>
+<span class="k">let</span> v = <span class="m">vec!</span>[<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>];
+<span class="k">let</span> v2 = v;   <span class="c">// move！v 失效</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>函式呼叫與所有權</h3>
+      <p>把值<b>傳入函式</b>等同賦值——若是 move 型別，所有權移入函式，呼叫後原變數失效。若是 Copy 型別，傳的是複本，原變數不受影響。<b>回傳值</b>可以把所有權交回呼叫方。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">函式 move 示範</span></div>
+<pre><span class="k">fn</span> <span class="m">consume</span>(s: <span class="t">String</span>) {
+    <span class="m">println!</span>(<span class="s">"got: {s}"</span>);
+}  <span class="c">// s 在此 drop</span>
+
+<span class="k">fn</span> <span class="m">give_back</span>(s: <span class="t">String</span>) -&gt; <span class="t">String</span> {
+    s  <span class="c">// 把所有權回傳給呼叫方</span>
+}
+
+<span class="k">fn</span> <span class="m">main</span>() {
+    <span class="k">let</span> s1 = <span class="t">String</span>::<span class="m">from</span>(<span class="s">"hello"</span>);
+    <span class="m">consume</span>(s1);
+    <span class="c">// println!("{s1}"); ← 錯誤，s1 已 move 進函式</span>
+
+    <span class="k">let</span> s2 = <span class="t">String</span>::<span class="m">from</span>(<span class="s">"world"</span>);
+    <span class="k">let</span> s3 = <span class="m">give_back</span>(s2);  <span class="c">// 所有權回來了</span>
+    <span class="m">println!</span>(<span class="s">"{s3}"</span>);       <span class="c">// OK</span>
+
+    <span class="k">let</span> n = <span class="n">5</span>;
+    <span class="m">add_one</span>(n);   <span class="c">// i32 是 Copy，n 仍有效</span>
+    <span class="m">println!</span>(<span class="s">"{n}"</span>);  <span class="c">// OK</span>
+}
+
+<span class="k">fn</span> <span class="m">add_one</span>(x: <span class="t">i32</span>) -&gt; <span class="t">i32</span> { x + <span class="n">1</span> }</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 這就是為何需要借用</div>
+        <p>每次都用回傳來交回所有權很麻煩。Day 4 的<b>借用（references）</b>正是為此而生——你可以把值「借」給函式，用完自動歸還，不需要 move。今天先理解 move，明天你就會豁然開朗。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">05</span>Drop——作用域結束自動清理</h3>
+      <p>當值的 owner 離開作用域，Rust 自動呼叫 <code>Drop::drop</code>（等同 C++ RAII）。你不需要也不能手動呼叫 <code>free</code>。可以實作 <code>Drop</code> trait 在清理時執行自訂邏輯（如關閉檔案、釋放資源）。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">自訂 Drop</span></div>
+<pre><span class="k">struct</span> <span class="t">Resource</span> {
+    name: <span class="t">String</span>,
+}
+
+<span class="k">impl</span> <span class="t">Drop</span> <span class="k">for</span> <span class="t">Resource</span> {
+    <span class="k">fn</span> <span class="m">drop</span>(&amp;<span class="k">mut</span> <span class="k">self</span>) {
+        <span class="m">println!</span>(<span class="s">"釋放資源：{}"</span>, <span class="k">self</span>.name);
+    }
+}
+
+<span class="k">fn</span> <span class="m">main</span>() {
+    <span class="k">let</span> r = <span class="t">Resource</span> { name: <span class="t">String</span>::<span class="m">from</span>(<span class="s">"DB 連線"</span>) };
+    <span class="m">println!</span>(<span class="s">"使用中..."</span>);
+}  <span class="c">// r 在此離開作用域 → 自動印出「釋放資源：DB 連線」</span></pre>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>Python 的 GC 是<b>執行期</b>的安全網——你可以隨心所欲，GC 幫你善後，代價是不可預期的停頓與記憶體開銷。Rust 的所有權是<b>編譯期</b>的安全網——你要更明確，但一旦編譯過了，記憶體行為完全可預測，零執行期成本。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>寫 <code>let s1 = String::from("hello"); let s2 = s1;</code>，然後嘗試 <code>println!("{s1}")</code>——讀懂編譯器給的錯誤訊息，找到它說「value moved here」在哪一行。</li>
+        <li>在上面的程式碼改用 <code>s1.clone()</code>，確認兩個變數都能用。</li>
+        <li>觀察 Copy 型別：寫 <code>let x: i32 = 10; let y = x; println!("{x} {y}");</code>——確認不會報錯，理解為何。</li>
+        <li>寫一個函式 <code>fn eat(s: String)</code> 吃掉 <code>String</code>；再呼叫後嘗試使用原變數，觀察錯誤；最後改成回傳 <code>String</code> 的 <code>fn give(s: String) -&gt; String</code> 解決問題。</li>
+        <li>實作 <code>Drop</code> for 一個自訂 struct，在 <code>main</code> 裡建立實例，觀察 drop 訊息在哪一行印出（是 <code>main</code> 的 <code>}</code> 之前）。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>每次遇到編譯錯誤，先完整讀完錯誤訊息再動手修改——Rust 的錯誤訊息通常已經告訴你怎麼改。遇到 <code>help: consider cloning</code> 這類提示，代表編譯器在手把手引導你。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d3c1"><span class="c-text">能背出並解釋所有權三規則</span></li>
+      <li class="check"><input type="checkbox" data-check="d3c2"><span class="c-text">能解釋為何 <code>let s2 = s1</code> 後 <code>s1</code> 失效，以及如何用 <code>clone()</code> 解決</span></li>
+      <li class="check"><input type="checkbox" data-check="d3c3"><span class="c-text">能列出至少三種 Copy 型別，並說明為何它們不 move</span></li>
+      <li class="check"><input type="checkbox" data-check="d3c4"><span class="c-text">能解釋函式傳值如何轉移所有權，以及回傳如何交回</span></li>
+      <li class="check"><input type="checkbox" data-check="d3c5"><span class="c-text">親手實作過 <code>Drop</code>，觀察到資源在作用域結束時自動釋放</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Rust Book · Ch 4.1</div>
+        <div class="r-desc">What is Ownership?——官方最完整的所有權解說，含 stack/heap 圖解</div>
+      </a>
+      <a href="https://github.com/rust-lang/rustlings" target="_blank" rel="noopener">
+        <div class="r-kind">Practice</div>
+        <div class="r-title">Rustlings · move_semantics</div>
+        <div class="r-desc">六個漸進式練習，從錯誤訊息中學習 move 與 clone</div>
+      </a>
+      <a href="https://doc.rust-lang.org/rust-by-example/scope.html" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">Rust by Example · Scoping</div>
+        <div class="r-desc">RAII、ownership、move、借用的可執行範例</div>
+      </a>
+      <div class="res-item">
+        <div class="r-kind">Tip</div>
+        <div class="r-title">卡住是正常的</div>
+        <div class="r-desc">所有權是 Rust 最陡峭的學習曲線。卡一天很正常——每個 Rust 工程師都卡過。堅持下去，Day 4 借用之後會大幅減輕痛苦。</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-02.html"><span class="dir">← 上一天</span><span class="pg-title">Day 02 · 型別、變數與流程控制</span></a>
+      <a class="next" href="day-04.html"><span class="dir">下一天 →</span><span class="pg-title">Day 04 · 借用與切片</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 03 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

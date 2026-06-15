@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 16 · axum 基礎 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-16">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 3 · Web 後端</span>
+      <span class="sep">/</span>
+      <b>Day 16</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-15.html">← Day 15</a>
+      <a href="day-17.html">Day 17 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 16 / 30</span>
+      <span class="week-pill">Week 3 · 你的主場</span>
+    </div>
+    <h1 class="day-title reveal">axum 基礎</h1>
+    <p class="lede reveal">axum 是建在 <b>tokio / tower</b> 之上的現代 web 框架——型別安全、符合 Rust 直覺。今天從最小可運行的 server 出發，掌握 <b>Router</b>、<b>handler</b>、<b>extractor</b> 三個核心概念。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">axum</span>
+      <span class="chip">Router</span>
+      <span class="chip">handler</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>cargo add axum tokio</code> 建立 axum 專案，跑起最小 HTTP server。</li>
+      <li>用 <code>Router::new().route()</code> 定義路由，知道它對應 Flask 的 <code>@app.route</code> / FastAPI 的 <code>@app.get</code>。</li>
+      <li>寫 handler：<code>async fn</code> 回傳 <code>impl IntoResponse</code>，理解為何這樣設計。</li>
+      <li>用 <code>Json(value)</code> 回傳 JSON 回應，用 <code>(StatusCode, Json(...))</code> 自訂狀態碼。</li>
+      <li>說出 extractor 的概念（從 request 萃取資料），並加入 <code>tower-http</code> TraceLayer。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">如果你用過 Flask 或 FastAPI，axum 的概念你八成見過——只是型別更嚴格，框架幫你做更多靜態保證。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>Flask(...) / FastAPI()</code><small>建立 app 物件</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>Router::new()</code><small>路由器即應用，可組合與巢狀</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>@app.get("/items")</code><small>裝飾器綁定路由與函式</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>.route("/items", get(handler))</code><small>顯式綁定，method handler 分開</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>def handler(param: Type)</code><small>FastAPI 型別參數 / 依賴注入</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>async fn handler(E: Extractor)</code><small>extractor 從 request 自動萃取資料</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>return {"key": "value"}</code><small>FastAPI 自動序列化 dict</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>Json(serde_json::json!({"key": "value"}))</code><small>明確用 Json extractor 包裝</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>uvicorn app:app --host 0.0.0.0</code><small>ASGI server 啟動</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>axum::serve(listener, router).await</code><small>tokio + hyper 內建，無需外部 server</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>專案設定</h3>
+      <p>axum 需要 tokio runtime 與 serde 做序列化。用 <code>cargo add</code> 加入相依，注意 tokio 要開啟 <code>full</code> feature（或至少 <code>net, macros, rt-multi-thread</code>）；axum 內建整合 tower 與 hyper，不需要另外加。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>cargo new my-api
+<span class="c"># 進入專案目錄後：</span>
+cargo add axum
+cargo add tokio --features full
+cargo add serde --features derive
+cargo add serde_json</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">Cargo.toml（結果）</span></div>
+<pre>[dependencies]
+axum = <span class="s">"0.8"</span>
+tokio = { version = <span class="s">"1"</span>, features = [<span class="s">"full"</span>] }
+serde = { version = <span class="s">"1"</span>, features = [<span class="s">"derive"</span>] }
+serde_json = <span class="s">"1"</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>Router 與 handler</h3>
+      <p><code>Router</code> 是 axum 的核心——它把 URL path + HTTP method 對應到 handler 函式。handler 是一個 <code>async fn</code>，只需回傳任何實作 <code>IntoResponse</code> 的型別；axum 會在編譯期確保型別一致，不符合的型別直接編譯失敗，不會等到執行期才爆炸。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs — 最小 server</span></div>
+<pre><span class="k">use</span> axum::{Router, routing::get};
+
+<span class="k">async fn</span> <span class="m">hello</span>() -> <span class="k">&amp;</span><span class="k">'static</span> <span class="t">str</span> {
+    <span class="s">"Hello from axum!"</span>
+}
+
+<span class="k">#[tokio::main]</span>
+<span class="k">async fn</span> <span class="m">main</span>() {
+    <span class="k">let</span> app = <span class="t">Router</span>::<span class="m">new</span>()
+        .<span class="m">route</span>(<span class="s">"/"</span>, <span class="m">get</span>(<span class="m">hello</span>));
+
+    <span class="k">let</span> listener = tokio::net::<span class="t">TcpListener</span>::<span class="m">bind</span>(<span class="s">"0.0.0.0:3000"</span>).<span class="k">await</span>.<span class="m">unwrap</span>();
+    <span class="m">println!</span>(<span class="s">"listening on http://localhost:3000"</span>);
+    axum::<span class="m">serve</span>(listener, app).<span class="k">await</span>.<span class="m">unwrap</span>();
+}</pre>
+      </div>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">FastAPI hello</span></div>
+<pre><span class="k">from</span> fastapi <span class="k">import</span> FastAPI
+
+app = <span class="m">FastAPI</span>()
+
+<span class="k">@app.get</span>(<span class="s">"/"</span>)
+<span class="k">async def</span> <span class="m">hello</span>():
+    <span class="k">return</span> {<span class="s">"message"</span>: <span class="s">"Hello"</span>}</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">axum hello</span></div>
+<pre><span class="k">use</span> axum::{Json, Router, routing::get};
+<span class="k">use</span> serde_json::{json, Value};
+
+<span class="k">async fn</span> <span class="m">hello</span>() -> <span class="t">Json</span>&lt;<span class="t">Value</span>&gt; {
+    <span class="t">Json</span>(<span class="m">json!</span>({<span class="s">"message"</span>: <span class="s">"Hello"</span>}))
+}
+
+<span class="k">let</span> app = <span class="t">Router</span>::<span class="m">new</span>()
+    .<span class="m">route</span>(<span class="s">"/"</span>, <span class="m">get</span>(<span class="m">hello</span>));</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>回應：Json、StatusCode、IntoResponse</h3>
+      <p><code>IntoResponse</code> 是 axum 的核心 trait——只要你的型別實作了它，就可以從 handler 回傳。<code>Json&lt;T&gt;</code> 包裝任何 <code>Serialize</code> 型別並設好 Content-Type；<code>(StatusCode, Json(...))</code> 的 tuple 讓你同時自訂狀態碼與 body；自訂錯誤型別也是實作 <code>IntoResponse</code>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">多種回應型別</span></div>
+<pre><span class="k">use</span> axum::{
+    http::StatusCode,
+    response::IntoResponse,
+    Json,
+};
+<span class="k">use</span> serde::Serialize;
+
+<span class="k">#[derive(Serialize)]</span>
+<span class="k">struct</span> <span class="t">Product</span> {
+    id: <span class="t">u32</span>,
+    name: <span class="t">String</span>,
+}
+
+<span class="c">// 回傳 200 + JSON</span>
+<span class="k">async fn</span> <span class="m">get_product</span>() -> <span class="t">Json</span>&lt;<span class="t">Product</span>&gt; {
+    <span class="t">Json</span>(<span class="t">Product</span> { id: <span class="n">1</span>, name: <span class="s">"Ferris"</span>.<span class="m">to_string</span>() })
+}
+
+<span class="c">// 回傳 201 Created + JSON</span>
+<span class="k">async fn</span> <span class="m">create_product</span>() -> <span class="k">impl</span> <span class="t">IntoResponse</span> {
+    (<span class="t">StatusCode</span>::<span class="t">CREATED</span>, <span class="t">Json</span>(<span class="t">Product</span> {
+        id: <span class="n">2</span>,
+        name: <span class="s">"Crab"</span>.<span class="m">to_string</span>(),
+    }))
+}
+
+<span class="c">// 回傳 404 Not Found</span>
+<span class="k">async fn</span> <span class="m">not_found</span>() -> <span class="k">impl</span> <span class="t">IntoResponse</span> {
+    (<span class="t">StatusCode</span>::<span class="t">NOT_FOUND</span>, <span class="s">"product not found"</span>)
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ Extractor 概念</div>
+        <p>axum 的 extractor 是 handler 參數的核心魔法——<code>Path&lt;(u32,)&gt;</code> 從 URL 抓路徑參數、<code>Query&lt;T&gt;</code> 抓 query string、<code>Json&lt;T&gt;</code> 解析 request body。這些都對應 FastAPI 的型別參數與依賴注入，但在編譯期就確保型別正確。Day 17 會深入 extractor。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>啟動 server 與 tower middleware</h3>
+      <p>axum 建在 <b>tower</b> 之上，tower 的 <code>Service</code> trait 是整個 Rust web 生態的共同介面。這讓 axum 可以直接使用 <code>tower-http</code> 提供的 middleware（日誌、CORS、壓縮等），也可以和其他 tower 相容框架共用 middleware。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>cargo add tower-http --features trace</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">加入 TraceLayer</span></div>
+<pre><span class="k">use</span> axum::{Router, routing::get};
+<span class="k">use</span> tower_http::trace::TraceLayer;
+
+<span class="k">#[tokio::main]</span>
+<span class="k">async fn</span> <span class="m">main</span>() {
+    <span class="c">// 初始化 tracing subscriber（讓 log 輸出到 stderr）</span>
+    tracing_subscriber::<span class="m">fmt::init</span>();
+
+    <span class="k">let</span> app = <span class="t">Router</span>::<span class="m">new</span>()
+        .<span class="m">route</span>(<span class="s">"/"</span>, <span class="m">get</span>(|| <span class="k">async</span> { <span class="s">"ok"</span> }))
+        .<span class="m">layer</span>(<span class="t">TraceLayer</span>::<span class="m">new_for_http</span>()); <span class="c">// middleware 掛這裡</span>
+
+    <span class="k">let</span> listener = tokio::net::<span class="t">TcpListener</span>::<span class="m">bind</span>(<span class="s">"0.0.0.0:3000"</span>).<span class="k">await</span>.<span class="m">unwrap</span>();
+    axum::<span class="m">serve</span>(listener, app).<span class="k">await</span>.<span class="m">unwrap</span>();
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ tracing 生態</div>
+        <p>axum 的日誌整合 <code>tracing</code> crate，而非傳統 <code>log</code>——加上 <code>tracing-subscriber</code> 初始化後，TraceLayer 自動記錄每個 request 的方法、路徑、狀態碼與延遲。這是 Rust 後端標準日誌架構，Day 17 起會持續沿用。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>建新專案，加入 axum、tokio、serde、serde_json，跑起最小 server，用 <code>curl http://localhost:3000/</code> 確認回應。</li>
+        <li>定義一個 <code>#[derive(Serialize)] struct Product</code>，新增路由 <code>GET /products</code> 回傳一個假的 <code>Vec&lt;Product&gt;</code> JSON。</li>
+        <li>新增 <code>POST /products</code> 路由（handler 不做事，先回傳 <code>StatusCode::CREATED</code> 即可）；用 <code>curl -X POST http://localhost:3000/products</code> 確認狀態碼是 201。</li>
+        <li>加入 <code>tower-http</code> TraceLayer 與 <code>tracing-subscriber</code>，重啟 server 後觀察每個 request 在 stderr 的日誌輸出。</li>
+        <li>用 <code>curl -v</code> 測試所有路由，確認 Content-Type 回傳 <code>application/json</code>。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>TraceLayer 需要同時加 <code>tracing-subscriber</code>（<code>cargo add tracing-subscriber --features env-filter</code>）並在 <code>main</code> 最開頭呼叫 <code>tracing_subscriber::fmt::init()</code>。handler 裡若只回傳 <code>StatusCode</code>，它本身就實作了 <code>IntoResponse</code>，不需要再包一層。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d16c1"><span class="c-text">成功用 axum 跑起 HTTP server，<code>curl</code> 可拿到回應</span></li>
+      <li class="check"><input type="checkbox" data-check="d16c2"><span class="c-text">寫出至少兩個路由，分別回傳 JSON 與不同狀態碼</span></li>
+      <li class="check"><input type="checkbox" data-check="d16c3"><span class="c-text">說得出 handler 為何要回傳 <code>impl IntoResponse</code> 而非固定型別</span></li>
+      <li class="check"><input type="checkbox" data-check="d16c4"><span class="c-text">加入 TraceLayer 並看到 request 日誌輸出</span></li>
+      <li class="check"><input type="checkbox" data-check="d16c5"><span class="c-text">能解釋 extractor 概念，以及它對應 FastAPI 的什麼機制</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://docs.rs/axum/latest/axum/" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">axum docs.rs</div>
+        <div class="r-desc">完整 API 文件；右側欄有官方 examples 連結，直接看程式碼最快</div>
+      </a>
+      <a href="https://github.com/tokio-rs/axum/tree/main/examples" target="_blank" rel="noopener">
+        <div class="r-kind">Examples</div>
+        <div class="r-title">axum 官方 Examples</div>
+        <div class="r-desc">涵蓋 JWT、WebSocket、file upload 等真實場景，每個都是獨立可執行</div>
+      </a>
+      <a href="https://docs.rs/tower-http/latest/tower_http/" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">tower-http</div>
+        <div class="r-desc">TraceLayer、CorsLayer、CompressionLayer 等常用 middleware 文件</div>
+      </a>
+      <div class="res-item">
+        <div class="r-kind">Tip</div>
+        <div class="r-title">axum 版本注意</div>
+        <div class="r-desc">axum 0.7+ 與 0.8+ 的 serve API 有變動，確認 Cargo.toml 版本與文件對應</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-15.html"><span class="dir">← 上一天</span><span class="pg-title">Day 15 · async 與 tokio</span></a>
+      <a class="next" href="day-17.html"><span class="dir">下一天 →</span><span class="pg-title">Day 17 · 路由與輸入處理</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 16 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

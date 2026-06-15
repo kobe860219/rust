@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 18 · 資料庫（一）· sqlx — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-18">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 3 · Web 後端</span>
+      <span class="sep">/</span>
+      <b>Day 18</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-17.html">← Day 17</a>
+      <a href="day-19.html">Day 19 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 18 / 30</span>
+      <span class="week-pill">Week 3 · 你的主場</span>
+    </div>
+    <h1 class="day-title reveal">資料庫（一）· sqlx</h1>
+    <p class="lede reveal"><b>sqlx</b> 是 async、純 Rust 的 SQL 工具，還能在<b>編譯期</b>檢查你的 SQL——不用 ORM 的魔法、不用犧牲型別安全，直接寫 SQL 卻依然安全。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">sqlx</span>
+      <span class="chip">pool</span>
+      <span class="chip">query_as</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>在 <code>Cargo.toml</code> 啟用 sqlx + SQLite + tokio runtime feature，建立 <code>SqlitePool</code>。</li>
+      <li>用 <code>query_as::&lt;_, T&gt;</code> 搭配 <code>#[derive(FromRow)]</code> 查詢並對應到 struct。</li>
+      <li>用 <code>query</code> 執行寫入，取得 <code>rows_affected</code> 與 <code>last_insert_rowid</code>。</li>
+      <li>了解 <code>query!</code> 巨集的編譯期 SQL 驗證原理（選用）。</li>
+      <li>用 <code>sqlx migrate</code> 建立並執行 migration，管理資料庫 schema 版本。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 有 sqlite3、psycopg、SQLAlchemy；sqlx 在 Rust 這邊扮演類似角色，但一切都是 async，且型別由編譯器把關。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>sqlite3.connect("db.sqlite")<br>cursor = conn.cursor()</code><small>同步連線，每次 query 用 cursor</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>SqlitePool::connect("sqlite://db.sqlite").await?</code><small>async 連線池，可 clone 共享給多個 handler</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>cursor.execute("SELECT ...", (id,))<br>row = cursor.fetchone()</code><small>execute + fetch 分兩步</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>sqlx::query_as::&lt;_, Product&gt;("SELECT ...")<br>  .bind(id).fetch_one(&amp;pool).await?</code><small>一鏈完成，型別由 FromRow 對應</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>class Product(Base):<br>  __tablename__ = "products"<br>  id = Column(Integer, ...)</code><small>SQLAlchemy ORM model 定義 schema</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>#[derive(FromRow)]<br>struct Product { id: i64, name: String }</code><small>純 struct + derive，無 ORM 魔法</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>alembic upgrade head</code><small>Alembic 管理 schema migration</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>sqlx migrate add create_products<br>sqlx migrate run</code><small>sqlx-cli 內建 migration 工具</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>設定與連線池</h3>
+      <p>sqlx 透過 Cargo feature flag 決定支援的資料庫與 async runtime。<code>SqlitePool</code> 實作了 <code>Clone</code>，可以直接傳給 axum <code>State</code>，讓所有 handler 共用同一個連線池。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">Cargo.toml</span></div>
+<pre><span class="k">[dependencies]</span>
+sqlx = { version = <span class="s">"0.8"</span>, features = [
+    <span class="s">"runtime-tokio"</span>,
+    <span class="s">"sqlite"</span>,
+    <span class="s">"macros"</span>,
+    <span class="s">"migrate"</span>,
+] }</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">use</span> sqlx::sqlite::<span class="t">SqlitePool</span>;
+
+<span class="k">#[tokio::main]</span>
+<span class="k">async fn</span> <span class="m">main</span>() -> <span class="t">Result</span>&lt;(), <span class="t">Box</span>&lt;<span class="k">dyn</span> <span class="t">std::error::Error</span>&gt;&gt; {
+    <span class="k">let</span> pool = <span class="t">SqlitePool</span>::connect(<span class="s">"sqlite://dev.db?mode=rwc"</span>).await?;
+    <span class="c">// mode=rwc：檔案不存在時自動建立</span>
+
+    <span class="k">let</span> app = axum::Router::new()
+        <span class="c">// ...</span>
+        .with_state(pool);
+
+    <span class="k">let</span> listener = tokio::net::TcpListener::bind(<span class="s">"0.0.0.0:3000"</span>).await?;
+    axum::serve(listener, app).await?;
+    <span class="t">Ok</span>(())
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>查詢：query_as + FromRow</h3>
+      <p><code>query_as::&lt;_, T&gt;</code> 搭配 <code>#[derive(sqlx::FromRow)]</code>，讓查詢結果直接對應成 Rust struct。<code>fetch_one</code> 取單筆（不存在即 error）；<code>fetch_optional</code> 回傳 <code>Option&lt;T&gt;</code>；<code>fetch_all</code> 回傳 <code>Vec&lt;T&gt;</code>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/db/product.rs</span></div>
+<pre><span class="k">use</span> sqlx::{<span class="t">SqlitePool</span>, FromRow};
+
+<span class="k">#[derive(</span><span class="t">Debug</span>, <span class="t">FromRow</span>, <span class="t">Serialize</span><span class="k">)]</span>
+<span class="k">pub struct</span> <span class="t">Product</span> {
+    <span class="k">pub</span> id: <span class="t">i64</span>,
+    <span class="k">pub</span> name: <span class="t">String</span>,
+    <span class="k">pub</span> price: <span class="t">f64</span>,
+    <span class="k">pub</span> stock: <span class="t">i32</span>,
+}
+
+<span class="c">// 查單筆</span>
+<span class="k">pub async fn</span> <span class="m">find_by_id</span>(pool: &amp;<span class="t">SqlitePool</span>, id: <span class="t">i64</span>)
+    -> <span class="t">Result</span>&lt;<span class="t">Option</span>&lt;<span class="t">Product</span>&gt;, sqlx::<span class="t">Error</span>&gt;
+{
+    sqlx::query_as::&lt;_, <span class="t">Product</span>&gt;(
+        <span class="s">"SELECT id, name, price, stock FROM products WHERE id = ?"</span>
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
+<span class="c">// 查多筆</span>
+<span class="k">pub async fn</span> <span class="m">find_all</span>(pool: &amp;<span class="t">SqlitePool</span>, limit: <span class="t">i64</span>, offset: <span class="t">i64</span>)
+    -> <span class="t">Result</span>&lt;<span class="t">Vec</span>&lt;<span class="t">Product</span>&gt;, sqlx::<span class="t">Error</span>&gt;
+{
+    sqlx::query_as::&lt;_, <span class="t">Product</span>&gt;(
+        <span class="s">"SELECT id, name, price, stock FROM products LIMIT ? OFFSET ?"</span>
+    )
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(pool)
+    .await
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ query_as + FromRow 是最常用的模式</div>
+        <p><code>query_as</code> 在執行期對應欄位名稱，彈性高。若想要<b>編譯期</b>驗證 SQL，改用 <code>query_as!</code> 巨集（需設定 <code>DATABASE_URL</code> 環境變數）——兩者功能相同，差別只在驗證時機。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>寫入：INSERT / UPDATE / DELETE</h3>
+      <p>不需要回傳 row 的操作用 <code>sqlx::query</code> 加 <code>.execute</code>，回傳 <code>SqliteQueryResult</code>，可從中取 <code>rows_affected()</code> 與 <code>last_insert_rowid()</code>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/db/product.rs</span></div>
+<pre><span class="k">pub async fn</span> <span class="m">insert</span>(
+    pool: &amp;<span class="t">SqlitePool</span>,
+    name: &amp;<span class="t">str</span>,
+    price: <span class="t">f64</span>,
+    stock: <span class="t">i32</span>,
+) -> <span class="t">Result</span>&lt;<span class="t">i64</span>, sqlx::<span class="t">Error</span>&gt; {
+    <span class="k">let</span> result = sqlx::query(
+        <span class="s">"INSERT INTO products (name, price, stock) VALUES (?, ?, ?)"</span>
+    )
+    .bind(name)
+    .bind(price)
+    .bind(stock)
+    .execute(pool)
+    .await?;
+
+    <span class="t">Ok</span>(result.last_insert_rowid())
+}
+
+<span class="k">pub async fn</span> <span class="m">delete</span>(pool: &amp;<span class="t">SqlitePool</span>, id: <span class="t">i64</span>)
+    -> <span class="t">Result</span>&lt;<span class="t">bool</span>, sqlx::<span class="t">Error</span>&gt;
+{
+    <span class="k">let</span> result = sqlx::query(<span class="s">"DELETE FROM products WHERE id = ?"</span>)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    <span class="t">Ok</span>(result.rows_affected() &gt; <span class="n">0</span>)
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>編譯期檢查與 Migration</h3>
+      <p><code>query!</code> 巨集在編譯時連線 <code>DATABASE_URL</code> 指定的資料庫，驗證 SQL 語法與欄位型別——如果 SQL 寫錯，<b>編譯就失敗</b>，不是跑到一半才爆。Migration 由 sqlx-cli 管理，每次 <code>migrate run</code> 只執行尚未套用的版本。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre><span class="c"># 安裝 sqlx-cli</span>
+cargo install sqlx-cli --no-default-features --features sqlite
+
+<span class="c"># 建立 migration 檔</span>
+sqlx migrate add create_products
+
+<span class="c"># 執行所有 pending migration</span>
+DATABASE_URL=sqlite://dev.db sqlx migrate run</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">migrations/20240101_create_products.sql</span></div>
+<pre><span class="k">CREATE TABLE IF NOT EXISTS</span> products (
+    id    <span class="t">INTEGER</span> PRIMARY KEY AUTOINCREMENT,
+    name  <span class="t">TEXT</span>    NOT NULL,
+    price <span class="t">REAL</span>    NOT NULL CHECK (price &gt;= <span class="n">0</span>),
+    stock <span class="t">INTEGER</span> NOT NULL DEFAULT <span class="n">0</span>
+);</pre>
+      </div>
+      <p>在程式啟動時自動執行 migration，讓 CI / 生產環境部署更一致：</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">let</span> pool = <span class="t">SqlitePool</span>::connect(<span class="s">"sqlite://dev.db?mode=rwc"</span>).await?;
+sqlx::migrate!(<span class="s">"./migrations"</span>).run(&amp;pool).await?;  <span class="c">// 啟動時自動執行</span></pre>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>SQLAlchemy ORM 幫你隱藏 SQL；sqlx 讓你直接寫 SQL，但用 Rust 型別系統<b>保證你寫的 SQL 和 struct 欄位對得上</b>。對照 Python 的「相信你自己」，Rust 選擇「讓編譯器幫你確認」。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>加入 sqlx 到 <code>Cargo.toml</code>（features：runtime-tokio、sqlite、macros、migrate），在 <code>main</code> 建立 <code>SqlitePool</code> 並傳入 axum State。</li>
+        <li>建立 migration 檔，定義 <code>products</code> 表（id、name、price、stock），執行 <code>sqlx migrate run</code> 確認建表成功。</li>
+        <li>用 <code>sqlx::query</code> 新增三筆 product，印出每筆的 <code>last_insert_rowid()</code>。</li>
+        <li>用 <code>query_as::&lt;_, Product&gt;</code> 搭配 <code>fetch_one</code> 查詢 id=1 的資料；再用 <code>fetch_all</code> 查全部，印出 <code>Vec&lt;Product&gt;</code> 長度。</li>
+        <li>用 <code>fetch_optional</code> 查一個不存在的 id，確認回傳 <code>None</code> 而非 panic。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>query_as</code> 的欄位名稱要和 SQL <code>SELECT</code> 的欄位<b>完全一致</b>（包含大小寫），否則 <code>FromRow</code> mapping 會在執行期失敗。先 <code>SELECT *</code> 確認欄位名稱再 derive。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d18c1"><span class="c-text">能說出 <code>SqlitePool</code> 為何可以直接 <code>clone</code> 給多個 handler</span></li>
+      <li class="check"><input type="checkbox" data-check="d18c2"><span class="c-text">用 <code>#[derive(FromRow)]</code> 讓 struct 自動對應查詢結果欄位</span></li>
+      <li class="check"><input type="checkbox" data-check="d18c3"><span class="c-text">分清 <code>fetch_one</code>、<code>fetch_optional</code>、<code>fetch_all</code> 的回傳型別與使用時機</span></li>
+      <li class="check"><input type="checkbox" data-check="d18c4"><span class="c-text">能用 <code>sqlx::query</code> 執行 INSERT，取得新插入 row 的 id</span></li>
+      <li class="check"><input type="checkbox" data-check="d18c5"><span class="c-text">成功用 <code>sqlx migrate</code> 建立並執行 migration</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://docs.rs/sqlx/latest/sqlx/" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">docs.rs/sqlx</div>
+        <div class="r-desc">sqlx 完整 API 文件，含各 fetch 方法說明</div>
+      </a>
+      <a href="https://github.com/launchbadge/sqlx/tree/main/examples" target="_blank" rel="noopener">
+        <div class="r-kind">Examples</div>
+        <div class="r-title">sqlx Examples</div>
+        <div class="r-desc">官方 repo 內 SQLite/Postgres 範例專案</div>
+      </a>
+      <a href="https://github.com/launchbadge/sqlx/blob/main/sqlx-cli/README.md" target="_blank" rel="noopener">
+        <div class="r-kind">Guide</div>
+        <div class="r-title">sqlx-cli Migrations</div>
+        <div class="r-desc">Migration 指令說明，add / run / revert</div>
+      </a>
+      <a href="https://docs.rs/sqlx/latest/sqlx/macro.query_as.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">query_as! macro</div>
+        <div class="r-desc">編譯期 SQL 驗證巨集的使用方式與限制</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-17.html"><span class="dir">← 上一天</span><span class="pg-title">Day 17 · 路由與輸入處理</span></a>
+      <a class="next" href="day-19.html"><span class="dir">下一天 →</span><span class="pg-title">Day 19 · 資料庫（二）· 交易與查詢</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 18 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

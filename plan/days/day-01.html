@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 01 · 環境與第一支程式 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-01">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 1 · 語言核心</span>
+      <span class="sep">/</span>
+      <b>Day 01</b>
+    </div>
+    <div class="pager-mini">
+      <span>← 起點</span>
+      <a href="day-02.html">Day 02 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 01 / 30</span>
+      <span class="week-pill">Week 1 · 建立 Rust 直覺</span>
+    </div>
+    <h1 class="day-title reveal">環境與第一支程式</h1>
+    <p class="lede reveal">把 <b>cargo</b> 跑通——它是 build、test、格式化、lint、文件、相依管理的一條龍工具。今天理解 <b>Cargo.toml</b>、<code>cargo run / check</code> 與 crates.io，讓工具鏈在你手上轉起來。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">cargo</span>
+      <span class="chip">Cargo.toml</span>
+      <span class="chip">clippy</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>rustup</code> 管理工具鏈，確認 <code>rustc</code> / <code>cargo</code> 版本。</li>
+      <li>用 <code>cargo new</code> / <code>run</code> 建立並執行第一支程式，理解 <code>fn main()</code>。</li>
+      <li>讀懂 <code>Cargo.toml</code>，知道它對應 Python 的什麼角色。</li>
+      <li>分清 <code>cargo check</code>（快速檢查）與 <code>cargo build</code>（產生執行檔）。</li>
+      <li>養成 <code>cargo fmt</code> / <code>cargo clippy</code> 的反射動作——clippy 會教你寫更地道的 Rust。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">cargo 是 Python 多個工具的綜合體，而且整合得更緊。先建立對照，後面會輕鬆很多。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>python script.py</code><small>直接跑直譯</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>cargo run</code><small>先編譯再執行（編譯式、靜態型別）</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>venv + pip + requirements.txt</code><small>環境與相依</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>cargo + Cargo.toml / Cargo.lock</code><small>無需 venv，相依鎖在 Cargo.lock</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>PyPI · pip install</code><small>套件來源</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>crates.io · cargo add</code><small>官方套件中心</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>if __name__ == "__main__"</code><small>程式進入點</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>fn main()</code><small>固定慣例，編譯器找它當入口</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>確認環境</h3>
+      <p>Rust 用 <code>rustup</code> 管理工具鏈（類似 pyenv）。安裝後 <code>rustc</code>（編譯器）與 <code>cargo</code>（建置工具）都到位，<code>clippy</code> / <code>rustfmt</code> 也一併安裝。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>rustc --version
+cargo --version
+rustup component list --installed   <span class="c"># 確認 clippy、rustfmt 在內</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>第一支程式</h3>
+      <p><code>cargo new</code> 會建立專案骨架（含 <code>Cargo.toml</code> 與 <code>src/main.rs</code>）。<code>cargo run</code> 會編譯再執行。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>cargo new hello
+cd hello
+cargo run</pre>
+      </div>
+      <p>對照 Python 直接寫在檔案頂層，Rust 規定程式從 <code>main</code> 函式開始；<code>println!</code> 後面的 <code>!</code> 代表它是<b>巨集</b>（macro），不是一般函式：</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">script.py</span></div>
+<pre><span class="k">print</span>(<span class="s">"Hello, world"</span>)</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">fn</span> <span class="m">main</span>() {
+    <span class="m">println!</span>(<span class="s">"Hello, world"</span>);
+}</pre>
+        </div>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 編譯器是你的教練</div>
+        <p>Rust 編譯器以<b>訊息詳盡</b>聞名——它常直接告訴你錯在哪、該怎麼改。一開始錯誤會比 Python 多很多（很多在編譯期就被攔下），但這正是它在執行前幫你抓 bug 的方式。把紅字當隊友。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>讀懂 Cargo.toml</h3>
+      <p>這是專案的核心設定檔，等於 Python 的 <code>pyproject.toml</code> + <code>requirements.txt</code>（搭配 <code>Cargo.lock</code> 鎖版本）。剛建立時很乾淨：</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">Cargo.toml</span></div>
+<pre><span class="k">[package]</span>
+name = <span class="s">"hello"</span>
+version = <span class="s">"0.1.0"</span>
+edition = <span class="s">"2024"</span>
+
+<span class="k">[dependencies]</span></pre>
+      </div>
+      <p>用 <code>cargo add rand</code> 會自動把套件加進 <code>[dependencies]</code> 並更新 <code>Cargo.lock</code>。</p>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>cargo check：開發時的好朋友</h3>
+      <p>編譯 Rust 偏慢，但 <code>cargo check</code> 只做型別與借用檢查、<b>不產生執行檔</b>，快很多——寫程式時用它反覆驗證，要跑才 <code>run</code>，要交付才 <code>build --release</code>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>cargo check                 <span class="c"># 最快：只檢查能不能編譯</span>
+cargo build --release       <span class="c"># 最佳化版執行檔（交付用）</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">05</span>fmt / clippy：Rust 的文化</h3>
+      <p><code>cargo fmt</code> 是統一格式標準（不爭格式）；<code>cargo clippy</code> 是強大的 lint，常會建議更地道的寫法——<b>把 clippy 當免費的資深 reviewer</b>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>cargo fmt                   <span class="c"># 自動格式化</span>
+cargo clippy                <span class="c"># lint，給出地道寫法建議</span></pre>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>Python 是「<b>跑了才知道</b>」，Rust 是「<b>編譯過了就八九不離十</b>」。前期你會花很多時間和編譯器與借用檢查器搏鬥，但一旦過關，整類 bug（空指標、資料競爭、記憶體錯誤）就從你的人生消失了。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li><code>cargo new hello</code> 並 <code>cargo run</code> 成功印出文字。</li>
+        <li>改寫成：用 <code>std::io::stdin().read_line(&amp;mut name)</code> 讀使用者名字，再用 <code>println!("Hi, {}", name.trim())</code> 打招呼。</li>
+        <li>跑 <code>cargo check</code>，感受它比 <code>build</code> 快多少。</li>
+        <li><code>cargo add rand</code>，用它產生一個亂數印出來。</li>
+        <li>把程式碼排版弄亂，跑 <code>cargo fmt</code> 還原；再跑 <code>cargo clippy</code> 看它給什麼建議。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>讀輸入會用到 <code>let mut name = String::new();</code>。別怕看不懂 <code>&amp;mut</code>——那是「可變借用」，Day 3、4 會專門講，今天照抄能跑就好。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d1c1"><span class="c-text">rustup / rustc / cargo 安裝確認完成</span></li>
+      <li class="check"><input type="checkbox" data-check="d1c2"><span class="c-text">能用 cargo new + cargo run 跑出第一支程式</span></li>
+      <li class="check"><input type="checkbox" data-check="d1c3"><span class="c-text">說得出 Cargo.toml / Cargo.lock 對應 Python 的哪些檔案</span></li>
+      <li class="check"><input type="checkbox" data-check="d1c4"><span class="c-text">分得清 cargo check / build / run 的差別</span></li>
+      <li class="check"><input type="checkbox" data-check="d1c5"><span class="c-text">跑過 cargo fmt 與 cargo clippy</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://doc.rust-lang.org/book/" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Rust Book</div>
+        <div class="r-desc">官方聖經，這 30 天的主要靠山</div>
+      </a>
+      <a href="https://rustlings.cool/" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">Rustlings</div>
+        <div class="r-desc">用小練習邊改邊學，極推薦搭配</div>
+      </a>
+      <a href="https://doc.rust-lang.org/cargo/" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Cargo Book</div>
+        <div class="r-desc">cargo 與 Cargo.toml 完整參考</div>
+      </a>
+      <div class="res-item">
+        <div class="r-kind">Tip</div>
+        <div class="r-title">IDE 設定</div>
+        <div class="r-desc">RustRover 或 VS Code + rust-analyzer，二選一</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <span class="disabled"><span class="dir">← 上一天</span><span class="pg-title">這是起點</span></span>
+      <a class="next" href="day-02.html"><span class="dir">下一天 →</span><span class="pg-title">Day 02 · 型別、變數與流程控制</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 01 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

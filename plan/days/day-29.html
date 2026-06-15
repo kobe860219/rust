@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 29 · 文件與打磨 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-29">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 4 · 收尾</span>
+      <span class="sep">/</span>
+      <b>Day 29</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-28.html">← Day 28</a>
+      <a href="day-30.html">Day 30 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 29 / 30</span>
+      <span class="week-pill">Week 4 · 業界水準</span>
+    </div>
+    <h1 class="day-title reveal">文件與打磨</h1>
+    <p class="lede reveal">好文件讓作品有分量——<b>README</b> 說明架構決策、<b>rustdoc</b> 為公開 API 留下可驗證的範例、<b>OpenAPI</b> 讓前端不再靠猜、<b>clippy</b> 清理讓程式碼說話。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">README</span>
+      <span class="chip">rustdoc</span>
+      <span class="chip">OpenAPI</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>寫好 <code>README.md</code>——涵蓋專案簡介、架構分層、如何跑、API 摘要、技術選型取捨。</li>
+      <li>用 <code>///</code> 與 <code>//!</code> 替 <code>pub</code> 項目補上 rustdoc 註解，並以 <code>cargo doc --open</code> 預覽。</li>
+      <li>透過 <code>utoipa</code> derive/attribute 或手寫 <code>openapi.yaml</code> 產出 OpenAPI 文件與 Swagger UI。</li>
+      <li>執行 <code>cargo clippy --all-targets</code> 與 <code>cargo fmt</code> 清乾淨所有警告。</li>
+      <li>對照 <b>Rust API Guidelines</b> 檢查公開命名的一致性。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">今天的定位</h2>
+    <div class="note reveal">
+      <div class="n">ⓘ 收尾階段</div>
+      <p>Day 29–30 是打磨與展望的兩天，不再引入新語法對應。今天的重點是讓專案<b>看起來像生產程式碼</b>：文件完整、命名一致、lint 全綠。這些環節在 Python 生態也重要，但 Rust 工具鏈把它們都整進 <code>cargo</code>，執行門檻更低，沒有理由跳過。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>README 的五個段落</h3>
+      <p>一份夠用的 README 至少要讓陌生工程師在 10 分鐘內跑起專案。建議結構：</p>
+      <ul>
+        <li><b>簡介</b>——一句話說這個服務做什麼、解決什麼問題。</li>
+        <li><b>架構分層</b>——handler / service / repository 各層職責，可附簡單 ASCII 圖。</li>
+        <li><b>如何跑</b>——<code>docker compose up</code> 或最小化的本機步驟，讓人直接貼指令。</li>
+        <li><b>API 摘要</b>——列出端點、HTTP method、簡要說明，或連結到 Swagger UI。</li>
+        <li><b>技術選型取捨（ADR 精神）</b>——為什麼選 axum 而非 actix-web？為什麼用 sqlx 不用 Diesel？記下決策背景，未來的自己（和隊友）會感謝你。</li>
+      </ul>
+      <div class="note">
+        <div class="n">ⓘ ADR</div>
+        <p><b>Architecture Decision Record</b>——不需要正式文件，README 裡一個段落就夠。重點是記下<b>為什麼</b>，而不只是<b>是什麼</b>。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>rustdoc：文件即程式碼</h3>
+      <p>Rust 的文件系統把<b>範例當測試</b>——<code>cargo test</code> 會跑 doc test，確保範例不過期。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/lib.rs</span></div>
+<pre><span class="c">//! 模組層級文件（雙斜線加驚嘆號）</span>
+<span class="c">//! 描述整個模組或 crate 的職責。</span>
+
+<span class="c">/// 建立一筆新使用者。</span>
+<span class="c">///</span>
+<span class="c">/// # Errors</span>
+<span class="c">///</span>
+<span class="c">/// 若 email 已存在於資料庫，回傳 [`AppError::Conflict`]。</span>
+<span class="c">///</span>
+<span class="c">/// # Examples</span>
+<span class="c">///</span>
+<span class="c">/// ```</span>
+<span class="c">/// // cargo test 會執行這段，確保範例能編譯</span>
+<span class="c">/// let payload = CreateUser { email: "a@b.com".into(), name: "Alice".into() };</span>
+<span class="c">/// ```</span>
+<span class="k">pub async fn</span> <span class="m">create_user</span>(
+    pool: <span class="t">&amp;sqlx::PgPool</span>,
+    payload: <span class="t">CreateUser</span>,
+) -&gt; <span class="t">Result</span>&lt;<span class="t">User</span>, <span class="t">AppError</span>&gt; {
+    <span class="c">// ...</span>
+    <span class="k">todo!</span>()
+}</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>cargo doc --open          <span class="c"># 產生並開啟 HTML 文件</span>
+cargo test --doc          <span class="c"># 只跑 doc tests</span></pre>
+      </div>
+      <p>規則很簡單：<b>所有 pub 項目都應有文件</b>。可在 <code>lib.rs</code> 頂端加 <code>#![warn(missing_docs)]</code> 讓編譯器提醒你。</p>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>OpenAPI：用 utoipa 從程式碼產生</h3>
+      <p><code>utoipa</code> 讓你在 handler 上加 attribute，從程式碼自動產生 OpenAPI 規格與 Swagger UI，不需維護另一份 YAML。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">Cargo.toml</span></div>
+<pre><span class="k">[dependencies]</span>
+utoipa = { version = <span class="s">"4"</span>, features = [<span class="s">"axum_extras"</span>] }
+utoipa-swagger-ui = { version = <span class="s">"7"</span>, features = [<span class="s">"axum"</span>] }</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/handlers/user.rs</span></div>
+<pre><span class="k">use</span> utoipa::ToSchema;
+
+<span class="c">/// 建立使用者的請求體</span>
+<span class="k">#[derive(</span><span class="t">serde::Deserialize</span>, <span class="t">ToSchema</span><span class="k">)]</span>
+<span class="k">pub struct</span> <span class="t">CreateUser</span> {
+    <span class="k">pub</span> email: <span class="t">String</span>,
+    <span class="k">pub</span> name: <span class="t">String</span>,
+}
+
+<span class="k">#[utoipa::path(</span>
+    post,
+    path = <span class="s">"/users"</span>,
+    request_body = <span class="t">CreateUser</span>,
+    responses(
+        (<span class="n">200</span>, description = <span class="s">"建立成功"</span>, body = <span class="t">User</span>),
+        (<span class="n">409</span>, description = <span class="s">"email 已存在"</span>),
+    )
+<span class="k">)]</span>
+<span class="k">pub async fn</span> <span class="m">post_user</span>(<span class="c">/* ... */</span>) -&gt; <span class="t">impl IntoResponse</span> {
+    <span class="c">// ...</span>
+    <span class="k">todo!</span>()
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 手寫 YAML 也可以</div>
+        <p>若專案規模小、handler 不多，手寫 <code>openapi.yaml</code> 再用 Swagger UI 的靜態伺服器展示也完全合理。重點是<b>有文件</b>，而不是用哪種工具。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>clippy / fmt / 命名清理</h3>
+      <p>最後清理的順序：格式化 → lint → 命名對照規範。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>cargo fmt                         <span class="c"># 自動格式化，無爭議</span>
+cargo clippy --all-targets        <span class="c"># 涵蓋 tests / examples / benches</span>
+cargo clippy --all-targets -- -D warnings  <span class="c"># CI 中：把 warning 升為 error</span></pre>
+      </div>
+      <p>常見的 clippy 清理項目：</p>
+      <ul>
+        <li>把 <code>.clone()</code> 換成借用（若 clippy 建議）。</li>
+        <li>把手動迴圈換成 <code>.iter().map()</code>、<code>.filter()</code>、<code>.fold()</code>。</li>
+        <li>移除不必要的 <code>#[allow(...)]</code> 與殘留 <code>TODO</code> 或 <code>dbg!</code>。</li>
+        <li>依 <b>Rust API Guidelines</b>：型別名稱 <code>UpperCamelCase</code>、函式與變數 <code>snake_case</code>、常數 <code>SCREAMING_SNAKE_CASE</code>；builder 方法用 <code>Builder::new()</code>、<code>.build()</code> 結尾。</li>
+      </ul>
+    </div>
+
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>為 capstone 專案寫完整 <code>README.md</code>，包含架構分層圖（ASCII 即可）與技術選型取捨段落。</li>
+        <li>為所有 <code>pub fn</code>、<code>pub struct</code> 補上 <code>///</code> rustdoc 註解（至少一句說明 + <code># Errors</code> 段落），跑 <code>cargo doc --open</code> 確認顯示正確。</li>
+        <li>整合 <code>utoipa</code>（或手寫 <code>openapi.yaml</code>），讓 <code>GET /docs</code> 可以看到 Swagger UI。</li>
+        <li>跑 <code>cargo clippy --all-targets</code>，把所有警告清乾淨；若無警告，加上 <code>-D warnings</code> flag 確認 CI 不會爆。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>#![warn(missing_docs)]</code> 加在 <code>lib.rs</code> 最頂端，讓編譯器主動告訴你哪些 pub 項目缺少文件。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d29c1"><span class="c-text">README 含架構說明、如何跑、技術選型取捨三個段落</span></li>
+      <li class="check"><input type="checkbox" data-check="d29c2"><span class="c-text">所有 <code>pub</code> 項目都有 <code>///</code> rustdoc 註解，<code>cargo doc</code> 無警告</span></li>
+      <li class="check"><input type="checkbox" data-check="d29c3"><span class="c-text">OpenAPI 文件可透過 Swagger UI 或靜態 YAML 存取</span></li>
+      <li class="check"><input type="checkbox" data-check="d29c4"><span class="c-text"><code>cargo clippy --all-targets</code> 零警告</span></li>
+      <li class="check"><input type="checkbox" data-check="d29c5"><span class="c-text">公開命名符合 Rust API Guidelines（UpperCamelCase / snake_case / SCREAMING_SNAKE_CASE）</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://doc.rust-lang.org/rustdoc/" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The rustdoc Book</div>
+        <div class="r-desc">rustdoc 完整參考，涵蓋 doc test、attribute、連結語法</div>
+      </a>
+      <a href="https://docs.rs/utoipa/latest/utoipa/" target="_blank" rel="noopener">
+        <div class="r-kind">Crate</div>
+        <div class="r-title">utoipa</div>
+        <div class="r-desc">從 Rust 程式碼 derive OpenAPI 規格，支援 axum 整合</div>
+      </a>
+      <a href="https://rust-lang.github.io/api-guidelines/" target="_blank" rel="noopener">
+        <div class="r-kind">Guide</div>
+        <div class="r-title">Rust API Guidelines</div>
+        <div class="r-desc">命名、文件、型別設計、錯誤處理的官方慣用法指南</div>
+      </a>
+      <a href="https://rust-lang.github.io/rust-clippy/master/" target="_blank" rel="noopener">
+        <div class="r-kind">Reference</div>
+        <div class="r-title">Clippy Lint 列表</div>
+        <div class="r-desc">所有 clippy lint 的說明與範例，理解警告背後的原因</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-28.html"><span class="dir">← 上一天</span><span class="pg-title">Day 28 · CI 流水線</span></a>
+      <a class="next" href="day-30.html"><span class="dir">下一天 →</span><span class="pg-title">Day 30 · 自我 code review 與收尾</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 29 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

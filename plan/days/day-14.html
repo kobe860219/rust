@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 14 · 整合複習 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-14">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 2 · 進階特性</span>
+      <span class="sep">/</span>
+      <b>Day 14</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-13.html">← Day 13</a>
+      <a href="day-15.html">Day 15 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 14 / 30</span>
+      <span class="week-pill">Week 2 · 工程習慣</span>
+    </div>
+    <h1 class="day-title reveal">整合複習</h1>
+    <p class="lede reveal">不學新語法，鞏固第 1–2 週——用<b>測試重構</b>、跑 <b>clippy</b>、刻意練習<b>讀懂別人的 Rust</b>。今天是肌肉記憶的養成日，把前兩週的知識點串成反射動作。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">refactor</span>
+      <span class="chip">clippy</span>
+      <span class="chip">review</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 kata 鍛鍊手感，讓 <code>iterator</code>、<code>match</code>、<code>Result</code> 的組合成為直覺反應。</li>
+      <li>先補測試再重構——遵循「紅→綠→重構」節奏，<code>cargo test</code> 全綠才算完。</li>
+      <li>把 <code>cargo clippy</code> 的建議當師父：每一條 lint 都說明了更地道的 Rust 慣用法；搭配 <code>cargo fmt</code> 統一格式。</li>
+      <li>讀懂陌生的 Rust 程式碼：辨識所有權流動、trait 使用方式、iterator 鏈的結構與意圖。</li>
+      <li>說得出第 1–2 週各主題（所有權、借用、泛型、trait、錯誤處理、測試）的核心規則與常見坑。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">今天的重點說明</h2>
+    <div class="note reveal">
+      <div class="n">ⓘ 今天是複習日</div>
+      <p>今天整合前兩週所有語法——所有權與借用、型別系統、泛型與 trait、錯誤處理、測試——不引入新的語法對照。重點是透過 kata 練手、重構既有程式碼，以及閱讀陌生 Rust，讓第 1–2 週的觀念從「看得懂」升級為「會用」。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>用測試重構：紅→綠→重構</h3>
+      <p>重構最安全的方式是先補測試、確認現有行為，再動程式碼——每次只改一小步，跑 <code>cargo test</code> 保持綠燈。Rust 的編譯器已幫你擋掉很多 bug，但測試保護的是「行為的正確性」，兩者缺一不可。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/lib.rs</span></div>
+<pre><span class="c">// 1. 先補測試（可能一開始是紅的）</span>
+<span class="k">#[cfg(test)]</span>
+<span class="k">mod</span> <span class="t">tests</span> {
+    <span class="k">use super</span>::*;
+
+    <span class="k">#[test]</span>
+    <span class="k">fn</span> <span class="m">test_sum_even</span>() {
+        <span class="k">assert_eq!</span>(sum_even(<span class="k">&amp;</span>[<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>, <span class="n">4</span>, <span class="n">5</span>]), <span class="n">6</span>);
+    }
+}
+
+<span class="c">// 2. 實作（讓測試變綠）</span>
+<span class="k">pub fn</span> <span class="m">sum_even</span>(nums: <span class="k">&amp;</span>[<span class="t">i32</span>]) -> <span class="t">i32</span> {
+    nums.<span class="m">iter</span>().<span class="m">filter</span>(|<span class="k">&amp;&amp;</span>x| x % <span class="n">2</span> == <span class="n">0</span>).<span class="m">sum</span>()
+}
+
+<span class="c">// 3. 重構（保持綠燈）—已夠地道，無需再改</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 小步提交</div>
+        <p>每次重構後立刻跑 <code>cargo test</code>。步伐越小，出錯時回頭越容易。把 <code>cargo test -- --nocapture</code> 加入習慣，讓 <code>println!</code> 在測試中也能看到輸出。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>Kata 練手：iterator + match + Result</h3>
+      <p>選一個小題目（FizzBuzz、字串處理、小計算），強迫自己用 <b>iterator chain</b>、<b>match</b>、<b>Result</b> 完成，不准用 <code>for</code> 迴圈暴力解——這是把 Rust 慣用法烙入肌肉記憶的最快途徑。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">kata：FizzBuzz with iterator</span></div>
+<pre><span class="k">fn</span> <span class="m">fizzbuzz</span>(n: <span class="t">u32</span>) -> <span class="t">String</span> {
+    <span class="k">match</span> (n % <span class="n">3</span>, n % <span class="n">5</span>) {
+        (<span class="n">0</span>, <span class="n">0</span>) => <span class="s">"FizzBuzz"</span>.<span class="m">to_string</span>(),
+        (<span class="n">0</span>, _) => <span class="s">"Fizz"</span>.<span class="m">to_string</span>(),
+        (_, <span class="n">0</span>) => <span class="s">"Buzz"</span>.<span class="m">to_string</span>(),
+        _       => n.<span class="m">to_string</span>(),
+    }
+}
+
+<span class="k">fn</span> <span class="m">fizzbuzz_list</span>(limit: <span class="t">u32</span>) -> <span class="t">Vec</span>&lt;<span class="t">String</span>&gt; {
+    (<span class="n">1</span>..=limit).<span class="m">map</span>(<span class="m">fizzbuzz</span>).<span class="m">collect</span>()
+}</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">kata：parse &amp; sum with Result</span></div>
+<pre><span class="k">fn</span> <span class="m">parse_and_sum</span>(input: <span class="k">&amp;</span><span class="t">str</span>) -> <span class="t">Result</span>&lt;<span class="t">i64</span>, <span class="t">std::num::ParseIntError</span>&gt; {
+    input
+        .<span class="m">split_whitespace</span>()
+        .<span class="m">map</span>(|s| s.<span class="m">parse</span>::&lt;<span class="t">i64</span>&gt;())
+        .<span class="m">sum</span>::&lt;<span class="t">Result</span>&lt;<span class="t">i64</span>, _&gt;&gt;()   <span class="c">// 任一失敗即短路回傳 Err</span>
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>clippy 與 rustfmt：免費的資深 reviewer</h3>
+      <p><code>cargo clippy</code> 的建議幾乎都帶有「為什麼這樣更好」的解釋，等於讓資深 Rustacean 替你 review 程式碼。<code>cargo fmt</code> 負責格式，讓你不再為空格和換行爭論。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>cargo fmt                          <span class="c"># 自動格式化，不爭格式</span>
+cargo clippy                       <span class="c"># lint，給出地道寫法建議</span>
+cargo clippy -- -D warnings        <span class="c"># CI 常見：把 warning 當 error</span></pre>
+      </div>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">clippy 會提醒的寫法</span></div>
+<pre><span class="c">// clippy: use `.is_empty()` instead</span>
+<span class="k">if</span> v.<span class="m">len</span>() == <span class="n">0</span> { }
+
+<span class="c">// clippy: use `..` range instead of .clone()</span>
+<span class="k">let</span> v2 = v.<span class="m">clone</span>();
+<span class="k">for</span> x <span class="k">in</span> v2 { }</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">地道寫法</span></div>
+<pre><span class="k">if</span> v.<span class="m">is_empty</span>() { }
+
+<span class="k">for</span> x <span class="k">in</span> <span class="k">&amp;</span>v { }   <span class="c">// 借用疊代，無需 clone</span></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>讀 Code 的肌肉：看懂陌生 Rust</h3>
+      <p>讀小型 Rust crate 時，先辨識這四個面向：<b>module 切分</b>（pub/pub(crate) 邊界）、<b>error 型別</b>（自訂 enum 或 thiserror）、<b>trait 使用</b>（impl Trait vs dyn Trait）、<b>iterator 鏈</b>的輸入輸出型別。能解釋這四點，就算讀懂了。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">讀 code 練習：拆解這段 iterator 鏈</span></div>
+<pre><span class="k">pub fn</span> <span class="m">word_count</span>(text: <span class="k">&amp;</span><span class="t">str</span>) -> <span class="t">std::collections::HashMap</span>&lt;<span class="k">&amp;</span><span class="t">str</span>, <span class="t">usize</span>&gt; {
+    text.<span class="m">split_whitespace</span>()          <span class="c">// Iterator&lt;&amp;str&gt;</span>
+        .<span class="m">fold</span>(<span class="t">Default</span>::<span class="m">default</span>(), |<span class="k">mut</span> map, word| {
+            *map.<span class="m">entry</span>(word).<span class="m">or_insert</span>(<span class="n">0</span>) += <span class="n">1</span>;
+            map
+        })                             <span class="c">// HashMap&lt;&amp;str, usize&gt;</span>
+}
+<span class="c">// 問自己：word 的生命週期從哪來？為何 &amp;str 合法？</span></pre>
+      </div>
+      <div class="keynote reveal">
+        <h3>// 複習日心法</h3>
+        <p>學新語法容易，<b>讓慣用法變成直覺</b>才難。今天不追進度，慢下來把前兩週每個卡關點再過一遍——這樣進入 Week 3（async/axum）時，你才有心理空間處理新概念，而不是同時消化舊債。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>挑一個 kata（FizzBuzz、羅馬數字轉換、或字串回文判斷），用 <b>TDD</b> 完成：先寫 <code>#[test]</code>，看到紅色後再實作；實作盡量使用 iterator chain，不用裸 <code>for</code> 迴圈。</li>
+        <li>翻出第 1 週某段你寫過的程式碼（Day 3–7 任何一段），先補上 <code>#[cfg(test)]</code> 測試，確認 <code>cargo test</code> 全綠，再做至少一次小重構（例如：把 <code>clone()</code> 換成借用、把巢狀 <code>if let</code> 換成 <code>match</code>）。</li>
+        <li>跑 <code>cargo clippy</code>，照著每一條建議修改；再跑 <code>cargo fmt</code>；記錄 clippy 告訴你了什麼，寫在程式碼的註解裡。</li>
+        <li>找一段你沒寫過的 Rust（rustlings 的解答、Rust by Example 的範例，或任一小 crate 的 <code>lib.rs</code>），用文字或口述解釋：所有權在哪裡轉移、有沒有借用、用了什麼 trait、iterator chain 做了什麼事。</li>
+        <li>用 5 分鐘自問：第 1–2 週哪個概念還是最模糊？寫下來，標記成 Week 3 開始前要補的待辦事項。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>kata 不用選難的，<b>刻意用 Rust 慣用法</b>才是重點。FizzBuzz 用 <code>(n % 3, n % 5)</code> 的 tuple match 就是很好的練習。clippy 可能什麼都沒說——那代表你的程式碼已經夠地道了，值得記一筆。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d14c1"><span class="c-text">用 TDD 完成至少一個 kata，測試全綠</span></li>
+      <li class="check"><input type="checkbox" data-check="d14c2"><span class="c-text">對既有程式碼先補測試、再重構，<code>cargo test</code> 保持綠燈</span></li>
+      <li class="check"><input type="checkbox" data-check="d14c3"><span class="c-text">跑過 <code>cargo clippy</code> 並照建議修改；跑過 <code>cargo fmt</code></span></li>
+      <li class="check"><input type="checkbox" data-check="d14c4"><span class="c-text">能讀懂一段陌生 Rust，說出所有權流動與 iterator 鏈的意圖</span></li>
+      <li class="check"><input type="checkbox" data-check="d14c5"><span class="c-text">列出第 1–2 週仍模糊的概念，標記為待補</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://rustlings.cool/" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">Rustlings</div>
+        <div class="r-desc">今天就用它收尾——把還沒做完的練習補齊</div>
+      </a>
+      <a href="https://doc.rust-lang.org/rust-by-example/" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Rust by Example</div>
+        <div class="r-desc">大量可執行範例，適合複習概念與找靈感</div>
+      </a>
+      <a href="https://rust-lang.github.io/rust-clippy/master/" target="_blank" rel="noopener">
+        <div class="r-kind">Reference</div>
+        <div class="r-title">Clippy Lint 列表</div>
+        <div class="r-desc">rust-lang/rust-clippy 完整 lint 說明，每條都值得讀</div>
+      </a>
+      <div class="res-item">
+        <div class="r-kind">Tip</div>
+        <div class="r-title">cargo test -- --nocapture</div>
+        <div class="r-desc">讓 println! 在測試執行時也顯示，方便除錯</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-13.html"><span class="dir">← 上一天</span><span class="pg-title">Day 13 · 測試</span></a>
+      <a class="next" href="day-15.html"><span class="dir">下一天 →</span><span class="pg-title">Day 15 · async 與 tokio</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 14 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

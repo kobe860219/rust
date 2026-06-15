@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 27 · 容器化 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-27">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 4 · 收尾</span>
+      <span class="sep">/</span>
+      <b>Day 27</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-26.html">← Day 26</a>
+      <a href="day-28.html">Day 28 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 27 / 30</span>
+      <span class="week-pill">Week 4 · 業界水準</span>
+    </div>
+    <h1 class="day-title reveal">容器化</h1>
+    <p class="lede reveal">Rust 編譯出原生 binary——多階段 build + musl / distroless 做出極小映像，<b>不帶任何 runtime 依賴</b>，部署比 Python 簡單得多。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">Dockerfile</span>
+      <span class="chip">cargo-chef</span>
+      <span class="chip">distroless</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>寫多階段 <code>Dockerfile</code>：builder 跑 <code>cargo build --release</code>，runtime 用 <code>debian-slim</code> 或 <code>distroless</code> 複製 binary。</li>
+      <li>用 <code>cargo-chef</code>（或手動 copy <code>Cargo.toml</code> / <code>Cargo.lock</code>）快取相依層，大幅加速重建。</li>
+      <li>透過 <code>x86_64-unknown-linux-musl</code> 產生靜態連結 binary，放入 <code>scratch</code> 映像達到最小體積。</li>
+      <li>撰寫 <code>compose.yaml</code> 帶起 api + db，設定 <code>DATABASE_URL</code> 環境變數與 <code>healthcheck</code>。</li>
+      <li>建立 <code>.dockerignore</code> 排除 <code>target/</code> 等大目錄，避免快取失效。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>FROM python:3.12-slim; pip install</code><small>安裝直譯器 + 套件，映像常 &gt; 300 MB</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>多階段：build→scratch / distroless</code><small>最終映像只有 binary，常 &lt; 20 MB</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>docker compose（web + db）</code><small>api 依賴 postgres/mysql container</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>compose.yaml（api + sqlite file / postgres）</code><small>結構相同；SQLite 可直接掛 volume</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>gunicorn / uvicorn</code><small>需要 WSGI/ASGI server 才能服務請求</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>直接執行 release binary</code><small>tokio + axum 已內建 async runtime，無額外依賴</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>多階段 Dockerfile</h3>
+      <p>第一階段用完整的 <code>rust:slim</code> 映像編譯，第二階段只複製產出的 binary 到最小 runtime 映像。Python 映像因為需要直譯器無法這樣做，這是 Rust 靜態編譯的獨特優勢。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">Dockerfile</span></div>
+<pre><span class="c"># ── 第一階段：編譯 ──────────────────────────────</span>
+<span class="k">FROM</span> <span class="s">rust:1.85-slim</span> <span class="k">AS</span> builder
+<span class="k">WORKDIR</span> /app
+
+<span class="c"># 先複製 manifest，讓相依層可快取</span>
+<span class="k">COPY</span> Cargo.toml Cargo.lock ./
+<span class="k">RUN</span> mkdir src &amp;&amp; echo <span class="s">'fn main(){}'</span> &gt; src/main.rs \
+    &amp;&amp; cargo build --release \
+    &amp;&amp; rm -rf src
+
+<span class="c"># 再複製真正的原始碼並重建</span>
+<span class="k">COPY</span> src ./src
+<span class="k">RUN</span> touch src/main.rs &amp;&amp; cargo build --release
+
+<span class="c"># ── 第二階段：runtime ───────────────────────────</span>
+<span class="k">FROM</span> <span class="s">debian:bookworm-slim</span> <span class="k">AS</span> runtime
+<span class="k">RUN</span> apt-get update &amp;&amp; apt-get install -y --no-install-recommends \
+    ca-certificates &amp;&amp; rm -rf /var/lib/apt/lists/*
+<span class="k">COPY</span> --from=builder /app/target/release/my-api /usr/local/bin/my-api
+<span class="k">EXPOSE</span> 3000
+<span class="k">CMD</span> [<span class="s">"my-api"</span>]</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>cargo-chef 快取相依層</h3>
+      <p><code>cargo-chef</code> 是專為 Docker layer cache 設計的工具：先 <code>prepare</code> 產生 recipe.json，再 <code>cook</code> 預先編譯所有相依。只要 <code>Cargo.lock</code> 沒變，這層就完全命中快取——改自己的程式碼時重建速度大幅提升。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">Dockerfile（cargo-chef 版）</span></div>
+<pre><span class="k">FROM</span> <span class="s">rust:1.85-slim</span> <span class="k">AS</span> chef
+<span class="k">RUN</span> cargo install cargo-chef --locked
+<span class="k">WORKDIR</span> /app
+
+<span class="k">FROM</span> chef <span class="k">AS</span> planner
+<span class="k">COPY</span> . .
+<span class="k">RUN</span> cargo chef prepare --recipe-path recipe.json
+
+<span class="k">FROM</span> chef <span class="k">AS</span> builder
+<span class="k">COPY</span> --from=planner /app/recipe.json recipe.json
+<span class="c"># 這層只要 Cargo.lock 不變就永遠命中快取</span>
+<span class="k">RUN</span> cargo chef cook --release --recipe-path recipe.json
+<span class="k">COPY</span> . .
+<span class="k">RUN</span> cargo build --release
+
+<span class="k">FROM</span> <span class="s">debian:bookworm-slim</span> <span class="k">AS</span> runtime
+<span class="k">COPY</span> --from=builder /app/target/release/my-api /usr/local/bin/my-api
+<span class="k">EXPOSE</span> 3000
+<span class="k">CMD</span> [<span class="s">"my-api"</span>]</pre>
+      </div>
+      <div class="note">
+        <div class="n">⚠ Rust build 較慢——layer cache 是關鍵</div>
+        <p>冷啟動編譯 Rust 專案通常要 2–5 分鐘，務必善用 layer cache。<b>cargo-chef</b> 效果最好；若不想引入額外工具，至少做「先 copy Cargo.toml + 空 main.rs → 編譯相依 → 再 copy src」的手動技巧（Concept 01 示範的方式）。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>靜態連結與 distroless</h3>
+      <p>用 <code>x86_64-unknown-linux-musl</code> target 編譯出靜態 binary，不依賴任何共享函式庫，可以直接放進 <code>scratch</code>（空映像）。若需要 TLS 憑證等系統資源，改用 Google 的 <code>distroless/cc</code>，體積只比 scratch 大一點點但更實用。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre><span class="c"># 安裝 musl target</span>
+rustup target add x86_64-unknown-linux-musl
+
+<span class="c"># 靜態編譯</span>
+cargo build --release --target x86_64-unknown-linux-musl</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">Dockerfile（scratch 版）</span></div>
+<pre><span class="k">FROM</span> <span class="s">rust:1.85-slim</span> <span class="k">AS</span> builder
+<span class="k">RUN</span> rustup target add x86_64-unknown-linux-musl
+<span class="k">WORKDIR</span> /app
+<span class="k">COPY</span> . .
+<span class="k">RUN</span> cargo build --release --target x86_64-unknown-linux-musl
+
+<span class="c"># 空映像：binary 大小 ≈ 映像大小</span>
+<span class="k">FROM</span> <span class="s">scratch</span>
+<span class="k">COPY</span> --from=builder \
+    /app/target/x86_64-unknown-linux-musl/release/my-api /my-api
+<span class="k">EXPOSE</span> 3000
+<span class="k">ENTRYPOINT</span> [<span class="s">"/my-api"</span>]</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>compose.yaml 與 healthcheck</h3>
+      <p>用 <code>compose.yaml</code> 同時帶起 api 與 db（或掛載 SQLite volume），透過環境變數覆寫 <code>DATABASE_URL</code>。<code>healthcheck</code> 讓 compose 知道 service 真正就緒，避免 api 在 db 啟動前就失敗。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">compose.yaml</span></div>
+<pre><span class="k">services:</span>
+  <span class="n">api:</span>
+    <span class="k">build:</span> .
+    <span class="k">ports:</span>
+      - <span class="s">"3000:3000"</span>
+    <span class="k">environment:</span>
+      DATABASE_URL: <span class="s">"sqlite:///data/app.db"</span>
+      JWT_SECRET: <span class="s">"change-me-in-prod"</span>
+    <span class="k">volumes:</span>
+      - db-data:/data
+    <span class="k">healthcheck:</span>
+      <span class="k">test:</span> [<span class="s">"CMD"</span>, <span class="s">"wget"</span>, <span class="s">"-qO-"</span>, <span class="s">"http://localhost:3000/health"</span>]
+      <span class="k">interval:</span> 10s
+      <span class="k">timeout:</span> 3s
+      <span class="k">retries:</span> 3
+    <span class="k">restart:</span> unless-stopped
+
+<span class="k">volumes:</span>
+  <span class="n">db-data:</span></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>寫多階段 <code>Dockerfile</code>（builder <code>rust:1.85-slim</code> → runtime <code>debian:bookworm-slim</code>），<code>docker build -t my-api .</code> 並 <code>docker run -p 3000:3000 my-api</code> 確認服務正常。</li>
+        <li>加入 <code>cargo-chef</code>（或手動 copy manifest 技巧）快取相依層；改一行程式碼後重建，確認相依層命中快取（<code>CACHED</code>）。</li>
+        <li>建立 <code>.dockerignore</code>，至少排除 <code>target/</code>、<code>.git/</code>、<code>*.env</code>。</li>
+        <li>寫 <code>compose.yaml</code> 帶起 api，掛載 SQLite volume，並設定 <code>DATABASE_URL</code> 環境變數；<code>docker compose up</code> 後打 <code>/health</code> 確認 200。</li>
+        <li>（選做）嘗試 musl 靜態編譯，把 binary 放入 <code>scratch</code>，比較映像大小：<code>docker images my-api</code>。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>SQLite 在 container 裡需要 volume 持久化，否則 container 重啟資料會消失。使用 <code>scratch</code> 映像時無法用 <code>wget</code> / <code>curl</code> 做 healthcheck，改用 <code>distroless/cc</code> 或在 binary 裡實作自己的 <code>/health</code> 探針並用 exec 方式呼叫。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d27c1"><span class="c-text">多階段 Dockerfile build 成功，<code>docker run</code> 後 <code>/health</code> 回 200</span></li>
+      <li class="check"><input type="checkbox" data-check="d27c2"><span class="c-text">改程式碼後重建，相依層命中快取（未重新下載 crate）</span></li>
+      <li class="check"><input type="checkbox" data-check="d27c3"><span class="c-text"><code>.dockerignore</code> 排除 <code>target/</code>，build context 大小明顯縮小</span></li>
+      <li class="check"><input type="checkbox" data-check="d27c4"><span class="c-text"><code>compose.yaml</code> 能一鍵 <code>docker compose up</code> 帶起完整服務</span></li>
+      <li class="check"><input type="checkbox" data-check="d27c5"><span class="c-text">說得出 Rust release binary 比 Python Docker 映像小的原因（無 runtime 依賴）</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://github.com/LukeMathWalker/cargo-chef" target="_blank" rel="noopener">
+        <div class="r-kind">Tool</div>
+        <div class="r-title">cargo-chef</div>
+        <div class="r-desc">專為 Docker layer cache 最佳化 Rust 編譯的工具，官方 README 有完整 Dockerfile 範例</div>
+      </a>
+      <a href="https://github.com/GoogleContainerTools/distroless" target="_blank" rel="noopener">
+        <div class="r-kind">Image</div>
+        <div class="r-title">distroless</div>
+        <div class="r-desc">Google 出品的最小化 runtime 映像，比 debian-slim 更小、攻擊面更低</div>
+      </a>
+      <a href="https://docs.docker.com/compose/" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Docker Compose</div>
+        <div class="r-desc">compose.yaml 規格、healthcheck、volume、環境變數完整文件</div>
+      </a>
+      <a href="https://doc.rust-lang.org/rustc/targets/built-in/x86_64-unknown-linux-musl.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Rust musl target</div>
+        <div class="r-desc">x86_64-unknown-linux-musl 靜態編譯說明與注意事項</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-26.html"><span class="dir">← 上一天</span><span class="pg-title">Day 26 · 整合測試</span></a>
+      <a class="next" href="day-28.html"><span class="dir">下一天 →</span><span class="pg-title">Day 28 · CI 流水線</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 27 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

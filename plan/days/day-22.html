@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 22 · 驗證與一致的回應 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-22">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 4 · 收尾</span>
+      <span class="sep">/</span>
+      <b>Day 22</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-21.html">← Day 21</a>
+      <a href="day-23.html">Day 23 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 22 / 30</span>
+      <span class="week-pill">Week 4 · 業界水準</span>
+    </div>
+    <h1 class="day-title reveal">驗證與一致的回應</h1>
+    <p class="lede reveal">把驗證與錯誤回應統一——一個 <b>AppError enum</b>（<code>thiserror</code>）對應所有 HTTP status，<b>validator crate</b> 做結構化欄位驗證，所有 error 都走 <b>IntoResponse</b> 轉成一致的 JSON envelope。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">validator</span>
+      <span class="chip">AppError</span>
+      <span class="chip">IntoResponse</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>validator</code> crate 的 <code>#[derive(Validate)]</code> 與 <code>#[validate(...)]</code> 屬性對 DTO 做結構化欄位驗證，回傳清楚的 400 錯誤。</li>
+      <li>用 <code>thiserror</code> 派生 <code>AppError</code> enum，涵蓋 <code>NotFound</code>、<code>Conflict</code>、<code>Validation</code>、<code>Database</code> 等變體。</li>
+      <li><code>impl IntoResponse for AppError</code>：match 各變體對應 HTTP status，回傳統一的 <code>{"code": ..., "message": ..., "details": ...}</code> JSON envelope。</li>
+      <li>用 <code>From</code> trait 讓 <code>sqlx::Error</code> 與 <code>validator::ValidationErrors</code> 透過 <code>?</code> 自動轉成 <code>AppError</code>。</li>
+      <li>確保整個 API 的錯誤回應外型完全一致，呼叫方不需要猜測格式。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 的 pydantic 驗證與 FastAPI 的例外處理，在 Rust 有對應的慣用法——差別在於 Rust 在編譯期就強制你處理所有錯誤路徑。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>class Req(BaseModel): name: str = Field(min_length=1)</code><small>pydantic v2 欄位驗證</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>#[derive(Validate)] + #[validate(length(min=1))]</code><small>validator crate，編譯期屬性，執行期呼叫 .validate()</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>raise HTTPException(status_code=404, detail="...")</code><small>FastAPI 直接拋 HTTP 例外</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>return Err(AppError::NotFound("...".into()))</code><small>回傳 Err，IntoResponse 負責轉 HTTP</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>@app.exception_handler(RequestValidationError)</code><small>全域 exception handler 統一格式</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>impl IntoResponse for AppError</code><small>一次實作，axum 自動呼叫，全域一致</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>except sqlalchemy.exc.IntegrityError as e: raise HTTPException(409)</code><small>手動 catch &amp;&amp; re-raise</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>impl From&lt;sqlx::Error&gt; for AppError</code><small><code>?</code> 自動呼叫 From，零樣板轉換</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>validator crate 結構化驗證</h3>
+      <p><code>validator</code> crate 讓你在 struct 上宣告驗證規則，用 <code>.validate()</code> 執行並取得 <code>ValidationErrors</code>（每個欄位的錯誤集合）。支援 <code>length</code>、<code>range</code>、<code>email</code>、<code>url</code>、<code>regex</code>，以及巢狀 struct 的 <code>nested</code>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">Cargo.toml</span></div>
+<pre><span class="k">[dependencies]</span>
+validator = { version = <span class="s">"0.18"</span>, features = [<span class="s">"derive"</span>] }
+thiserror = <span class="s">"1"</span></pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/models.rs</span></div>
+<pre><span class="k">use</span> serde::Deserialize;
+<span class="k">use</span> validator::Validate;
+
+<span class="k">#[derive(Debug, Deserialize, Validate)]</span>
+<span class="k">pub struct</span> <span class="t">CreateProductRequest</span> {
+    <span class="k">#[validate(length(min = 1, max = 100))]</span>
+    <span class="k">pub</span> name: <span class="t">String</span>,
+
+    <span class="k">#[validate(length(min = 1))]</span>
+    <span class="k">pub</span> category: <span class="t">String</span>,
+
+    <span class="k">#[validate(range(min = 0.0))]</span>
+    <span class="k">pub</span> price: <span class="t">f64</span>,
+}
+
+<span class="k">#[derive(Debug, Deserialize, Validate)]</span>
+<span class="k">pub struct</span> <span class="t">CreateOrderRequest</span> {
+    <span class="k">#[validate(length(min = 1), nested)]</span>
+    <span class="k">pub</span> items: <span class="t">Vec</span>&lt;<span class="t">OrderItemInput</span>&gt;,
+}
+
+<span class="k">#[derive(Debug, Deserialize, Validate)]</span>
+<span class="k">pub struct</span> <span class="t">OrderItemInput</span> {
+    <span class="k">pub</span> product_id: <span class="t">i64</span>,
+
+    <span class="k">#[validate(range(min = 1))]</span>
+    <span class="k">pub</span> quantity: <span class="t">i64</span>,
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ .validate() 的慣用寫法</div>
+        <p>在 handler 裡收到 <code>Json(req)</code> 後，立刻呼叫 <code>req.validate()?</code>。因為 <code>impl From&lt;ValidationErrors&gt; for AppError</code>，<code>?</code> 會自動把驗證失敗轉成 <code>AppError::Validation</code>，並由 <code>IntoResponse</code> 轉成 400 回應——handler 裡不需要任何 if/match。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>AppError enum 與 thiserror</h3>
+      <p><code>thiserror</code> 讓你用屬性宣告 <code>Display</code> 格式，不需要手寫 <code>fmt::Display</code> impl。完整的 <code>AppError</code> 涵蓋所有錯誤來源，每個變體對應一個 HTTP 語義。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/error.rs</span></div>
+<pre><span class="k">use</span> thiserror::Error;
+<span class="k">use</span> validator::ValidationErrors;
+
+<span class="k">#[derive(Debug, Error)]</span>
+<span class="k">pub enum</span> <span class="t">AppError</span> {
+    <span class="k">#[error("not found: {0}")]</span>
+    <span class="t">NotFound</span>(<span class="t">String</span>),
+
+    <span class="k">#[error("conflict: {0}")]</span>
+    <span class="t">Conflict</span>(<span class="t">String</span>),
+
+    <span class="k">#[error("validation error")]</span>
+    <span class="t">Validation</span>(ValidationErrors),
+
+    <span class="k">#[error("database error: {0}")]</span>
+    <span class="t">Database</span>(<span class="k">#[from]</span> sqlx::<span class="t">Error</span>),
+
+    <span class="k">#[error("internal error: {0}")]</span>
+    <span class="t">Internal</span>(<span class="t">String</span>),
+}
+
+<span class="c">// validator::ValidationErrors → AppError::Validation（讓 ? 生效）</span>
+<span class="k">impl</span> <span class="t">From</span>&lt;<span class="t">ValidationErrors</span>&gt; <span class="k">for</span> <span class="t">AppError</span> {
+    <span class="k">fn</span> <span class="m">from</span>(e: <span class="t">ValidationErrors</span>) -> <span class="k">Self</span> {
+        <span class="t">AppError</span>::<span class="t">Validation</span>(e)
+    }
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ #[from] 屬性</div>
+        <p><code>thiserror</code> 的 <code>#[from]</code> 會自動為該變體產生 <code>impl From&lt;sqlx::Error&gt; for AppError</code>，效果等同手寫 <code>From</code>，但樣板更少。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>impl IntoResponse for AppError</h3>
+      <p>這是整個錯誤處理的核心——只需實作一次，全部 handler 的 <code>Err(AppError::...)</code> 都會走這裡。axum 呼叫 <code>.into_response()</code> 把 <code>AppError</code> 轉成 HTTP response，呼叫方永遠看到一致的 JSON 格式。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/error.rs（接續）</span></div>
+<pre><span class="k">use</span> axum::{
+    http::StatusCode,
+    response::{IntoResponse, Response, Json},
+};
+<span class="k">use</span> serde_json::{json, Value};
+
+<span class="k">impl</span> <span class="t">IntoResponse</span> <span class="k">for</span> <span class="t">AppError</span> {
+    <span class="k">fn</span> <span class="m">into_response</span>(<span class="k">self</span>) -> <span class="t">Response</span> {
+        <span class="k">let</span> (status, code, message, details) = <span class="k">match</span> &amp;<span class="k">self</span> {
+            <span class="t">AppError</span>::<span class="t">NotFound</span>(m) => (
+                <span class="t">StatusCode</span>::<span class="t">NOT_FOUND</span>,
+                <span class="s">"NOT_FOUND"</span>, m.<span class="m">clone</span>(), <span class="t">Value</span>::<span class="t">Null</span>,
+            ),
+            <span class="t">AppError</span>::<span class="t">Conflict</span>(m) => (
+                <span class="t">StatusCode</span>::<span class="t">CONFLICT</span>,
+                <span class="s">"CONFLICT"</span>, m.<span class="m">clone</span>(), <span class="t">Value</span>::<span class="t">Null</span>,
+            ),
+            <span class="t">AppError</span>::<span class="t">Validation</span>(e) => (
+                <span class="t">StatusCode</span>::<span class="t">BAD_REQUEST</span>,
+                <span class="s">"VALIDATION_ERROR"</span>,
+                <span class="s">"Request validation failed"</span>.<span class="m">to_string</span>(),
+                <span class="m">json!</span>(e.<span class="m">field_errors</span>()),
+            ),
+            <span class="t">AppError</span>::<span class="t">Database</span>(_) | <span class="t">AppError</span>::<span class="t">Internal</span>(_) => (
+                <span class="t">StatusCode</span>::<span class="t">INTERNAL_SERVER_ERROR</span>,
+                <span class="s">"INTERNAL_ERROR"</span>,
+                <span class="s">"An internal error occurred"</span>.<span class="m">to_string</span>(),
+                <span class="t">Value</span>::<span class="t">Null</span>,
+            ),
+        };
+
+        (status, <span class="t">Json</span>(<span class="m">json!</span>({
+            <span class="s">"code"</span>: code,
+            <span class="s">"message"</span>: message,
+            <span class="s">"details"</span>: details,
+        }))).<span class="m">into_response</span>()
+    }
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>一致回應外型與 handler 整合</h3>
+      <p>統一的 <code>ErrorBody { code, message, details }</code> 讓前端只需要一個 error 處理邏輯。Handler 只需在解構 <code>Json</code> 之後立刻 <code>.validate()?</code>，剩下的全部自動處理——這就是 Rust <code>?</code> + <code>From</code> + <code>IntoResponse</code> 三者組合的威力。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">FastAPI（比較）</span></div>
+<pre><span class="k">@router.post</span>(<span class="s">"/products"</span>)
+<span class="k">async def</span> <span class="m">create_product</span>(req: <span class="t">CreateProductRequest</span>):
+    <span class="c"># pydantic 自動驗證，失敗拋 422</span>
+    <span class="k">try</span>:
+        <span class="k">return await</span> svc.<span class="m">create</span>(req)
+    <span class="k">except</span> <span class="t">IntegrityError</span>:
+        <span class="k">raise</span> <span class="t">HTTPException</span>(status_code=<span class="n">409</span>)</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">axum</span></div>
+<pre><span class="k">pub async fn</span> <span class="m">create_product</span>(
+    <span class="t">State</span>(state): <span class="t">State</span>&lt;<span class="t">SharedState</span>&gt;,
+    <span class="t">Json</span>(req): <span class="t">Json</span>&lt;<span class="t">CreateProductRequest</span>&gt;,
+) -> <span class="t">Result</span>&lt;(<span class="t">StatusCode</span>, <span class="t">Json</span>&lt;<span class="t">Product</span>&gt;), <span class="t">AppError</span>&gt; {
+    req.<span class="m">validate</span>()?; <span class="c">// 失敗→AppError::Validation→400</span>
+    <span class="k">let</span> p = svc::<span class="m">create</span>(&amp;state.db, req).<span class="m">await</span>?;
+    <span class="t">Ok</span>((<span class="t">StatusCode</span>::<span class="t">CREATED</span>, <span class="t">Json</span>(p)))
+}
+<span class="c">// sqlx 錯誤經 From → AppError::Database → 500</span></pre>
+        </div>
+      </div>
+      <div class="keynote reveal">
+        <h3>// 一句話心法</h3>
+        <p>Python 的 <code>try/except</code> 是<b>執行期</b>才知道你漏處理了什麼；Rust 的 <code>From</code> + <code>?</code> 是<b>編譯期</b>就強制你覆蓋所有錯誤路徑。<code>IntoResponse</code> 是最後一哩路——確保每個錯誤都有對應的 HTTP 表達，呼叫方不會看到空白回應。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>在 <code>CreateProductRequest</code> 與 <code>CreateOrderRequest</code> 上加 <code>#[derive(Validate)]</code>，為每個欄位加上合理的 <code>#[validate(...)]</code> 屬性（name 長度、price 非負、quantity 正整數）。</li>
+        <li>用 <code>thiserror</code> 重寫 <code>AppError</code>，加入 <code>Validation(ValidationErrors)</code> 變體，並用 <code>#[from]</code> 讓 <code>sqlx::Error</code> 自動轉換。</li>
+        <li>實作 <code>impl IntoResponse for AppError</code>：每個變體對應正確的 HTTP status，回傳 <code>{"code", "message", "details"}</code> JSON envelope。</li>
+        <li>在 <code>create_product</code> 與 <code>create_order</code> handler 最開頭加 <code>req.validate()?</code>，用 <code>curl -d '{"name":"","price":-1}'</code> 確認回傳 400 且 <code>details</code> 包含欄位錯誤。</li>
+        <li>故意傳入一個不存在的 <code>product_id</code> 建立訂單，確認回傳 404；傳入庫存不足的訂單，確認回傳 409——全部 JSON 格式與 200 回應一致。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>Internal Server Error（500）不要把實際的 <code>sqlx::Error</code> 訊息暴露給客戶端——<code>IntoResponse</code> 裡對 <code>Database</code> 變體回傳泛化的 <code>"An internal error occurred"</code>，但用 <code>tracing::error!(err=?e)</code> 把完整錯誤記到日誌，方便除錯。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d22c1"><span class="c-text"><code>CreateProductRequest</code> 驗證失敗時回傳 400，<code>details</code> 欄位列出每個欄位的具體錯誤</span></li>
+      <li class="check"><input type="checkbox" data-check="d22c2"><span class="c-text"><code>AppError</code> enum 有 NotFound / Conflict / Validation / Database / Internal 五個變體，且 <code>thiserror</code> 的 <code>#[error(...)]</code> 都填好</span></li>
+      <li class="check"><input type="checkbox" data-check="d22c3"><span class="c-text"><code>impl IntoResponse for AppError</code> 讓所有回應都是 <code>{"code","message","details"}</code> 格式，狀態碼與變體一一對應</span></li>
+      <li class="check"><input type="checkbox" data-check="d22c4"><span class="c-text">能說明 <code>impl From&lt;sqlx::Error&gt; for AppError</code> 如何讓 <code>?</code> 自動轉換，不需要在每個函式手寫 <code>map_err</code></span></li>
+      <li class="check"><input type="checkbox" data-check="d22c5"><span class="c-text">500 回應不洩漏 DB 錯誤細節到 JSON body，但 tracing 日誌能看到完整 <code>sqlx::Error</code></span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://docs.rs/validator/latest/validator/" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">validator crate</div>
+        <div class="r-desc">#[validate] 所有屬性與 ValidationErrors 格式</div>
+      </a>
+      <a href="https://docs.rs/thiserror/latest/thiserror/" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">thiserror</div>
+        <div class="r-desc">#[error]、#[from]、#[source] 完整說明</div>
+      </a>
+      <a href="https://docs.rs/axum/latest/axum/response/trait.IntoResponse.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">axum IntoResponse</div>
+        <div class="r-desc">自訂錯誤型別實作 IntoResponse 的官方指引</div>
+      </a>
+      <a href="https://github.com/tokio-rs/axum/blob/main/examples/anyhow-error-response/src/main.rs" target="_blank" rel="noopener">
+        <div class="r-kind">Example</div>
+        <div class="r-title">axum error response example</div>
+        <div class="r-desc">把各種 error 對應到 HTTP status 的完整範例</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-21.html"><span class="dir">← 上一天</span><span class="pg-title">Day 21 · 專案核心 endpoints</span></a>
+      <a class="next" href="day-23.html"><span class="dir">下一天 →</span><span class="pg-title">Day 23 · 認證與授權</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 22 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

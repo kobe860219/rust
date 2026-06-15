@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 06 · 集合與字串 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-06">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 1 · 語言核心</span>
+      <span class="sep">/</span>
+      <b>Day 06</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-05.html">← Day 05</a>
+      <a href="day-07.html">Day 07 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 06 / 30</span>
+      <span class="week-pill">Week 1 · 建立 Rust 直覺</span>
+    </div>
+    <h1 class="day-title reveal">集合與字串</h1>
+    <p class="lede reveal"><b>Vec</b>、<b>HashMap</b>、<b>String</b> 是日常主力；<b>String vs &amp;str</b> 的擁有與借用差別要徹底搞懂——這是 Rust 字串讓初學者最常卡關的一步。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">Vec</span>
+      <span class="chip">HashMap</span>
+      <span class="chip">String/&amp;str</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>建立與操作 <code>Vec&lt;T&gt;</code>：<code>vec!</code> 巨集、<code>push</code>、索引、<code>get</code> 安全存取（回傳 <code>Option</code>）、<code>for</code> 迴圈迭代。</li>
+      <li>使用 <code>HashMap&lt;K, V&gt;</code>：<code>insert</code>、<code>get</code>（回傳 <code>Option</code>）、<code>entry().or_insert()</code> 慣用模式、迭代鍵值對。</li>
+      <li>區分 <code>String</code>（擁有、可變、堆積分配）與 <code>&amp;str</code>（借用切片、不可變）；理解 <code>&amp;String</code> 自動轉 <code>&amp;str</code>。</li>
+      <li>操作 <code>String</code>：<code>push_str</code>、<code>+</code> 運算子、<code>format!</code>，以及切出 <code>&amp;str</code> 切片。</li>
+      <li>初探 iterator：<code>.iter().map().collect()</code> 的型別推導基本用法（Day 9 深入）。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">集合的概念相通，但 Rust 的字串有擁有權之分——這點沒有 Python 對應。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>list</code><small>動態陣列，任意型別混放</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>Vec&lt;T&gt;</code><small>同質型別動態陣列；索引越界 panic，<code>get</code> 安全</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>dict</code><small>雜湊表，key 可混型別</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>HashMap&lt;K, V&gt;</code><small>key/value 型別固定；需 <code>use std::collections::HashMap</code></small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>str</code><small>不可變，UTF-8，任意傳遞</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>String</code>（擁有）/ <code>&amp;str</code>（借用）<small>一個型別拆成兩個：擁有 vs 借用字串切片</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>d.get(key)</code><small>不存在回 None</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>map.get(&amp;key)</code><small>回傳 <code>Option&lt;&amp;V&gt;</code>，強制處理不存在的情況</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>Vec&lt;T&gt;——動態陣列</h3>
+      <p><code>Vec&lt;T&gt;</code> 是 Rust 最常用的集合，等同 Python list，但所有元素型別必須相同。<code>vec!</code> 巨集讓初始化很簡潔。<b>直接索引</b>（<code>v[i]</code>）越界會 panic；<b><code>v.get(i)</code></b> 回傳 <code>Option&lt;&amp;T&gt;</code>，是安全替代方案。迭代時用 <code>&amp;v</code> 可避免消耗所有權。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">list_demo.py</span></div>
+<pre>nums = [<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>]
+nums.append(<span class="n">4</span>)
+
+<span class="k">print</span>(nums[<span class="n">0</span>])   <span class="c"># 1</span>
+<span class="k">print</span>(nums[<span class="n">99</span>])  <span class="c"># IndexError（執行期）</span>
+
+val = nums[<span class="n">99</span>] <span class="k">if</span> <span class="n">99</span> &lt; <span class="k">len</span>(nums) <span class="k">else</span> <span class="t">None</span>
+
+<span class="k">for</span> n <span class="k">in</span> nums:
+    <span class="k">print</span>(n)</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">let</span> <span class="k">mut</span> nums: <span class="t">Vec</span>&lt;<span class="t">i32</span>&gt; = <span class="m">vec!</span>[<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>];
+nums.<span class="m">push</span>(<span class="n">4</span>);
+
+<span class="m">println!</span>(<span class="s">"{}"</span>, nums[<span class="n">0</span>]);   <span class="c">// 1</span>
+<span class="c">// nums[99]  ← panic！（越界）</span>
+
+<span class="c">// 安全存取：回傳 Option&lt;&amp;i32&gt;</span>
+<span class="k">if let</span> <span class="t">Some</span>(v) = nums.<span class="m">get</span>(<span class="n">99</span>) {
+    <span class="m">println!</span>(<span class="s">"{v}"</span>);
+}
+
+<span class="c">// &amp;nums 借用迭代，不消耗所有權</span>
+<span class="k">for</span> n <span class="k">in</span> &amp;nums {
+    <span class="m">println!</span>(<span class="s">"{n}"</span>);
+}</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>HashMap&lt;K, V&gt;——鍵值映射</h3>
+      <p><code>HashMap</code> 不在 prelude，需要 <code>use std::collections::HashMap</code>。<code>get(&amp;key)</code> 回傳 <code>Option&lt;&amp;V&gt;</code>。<b><code>entry().or_insert()</code></b> 是 Rust 慣用的「不存在則插入」模式，比先 get 再 insert 更高效且語意清晰。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">dict_demo.py</span></div>
+<pre>scores = {}
+scores[<span class="s">"Alice"</span>] = <span class="n">90</span>
+
+val = scores.get(<span class="s">"Bob"</span>)  <span class="c"># None</span>
+
+<span class="c"># 統計字數慣用法</span>
+word_count = {}
+<span class="k">for</span> word <span class="k">in</span> words:
+    word_count[word] = word_count.<span class="m">get</span>(word, <span class="n">0</span>) + <span class="n">1</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">use</span> std::collections::<span class="t">HashMap</span>;
+
+<span class="k">let</span> <span class="k">mut</span> scores: <span class="t">HashMap</span>&lt;<span class="t">String</span>, <span class="t">i32</span>&gt; = <span class="t">HashMap</span>::<span class="m">new</span>();
+scores.<span class="m">insert</span>(<span class="t">String</span>::<span class="m">from</span>(<span class="s">"Alice"</span>), <span class="n">90</span>);
+
+<span class="k">let</span> val = scores.<span class="m">get</span>(<span class="s">"Bob"</span>);  <span class="c">// Option&lt;&amp;i32&gt;</span>
+
+<span class="c">// entry 模式：統計字數慣用法</span>
+<span class="k">let</span> words = <span class="m">vec!</span>[<span class="s">"a"</span>, <span class="s">"b"</span>, <span class="s">"a"</span>];
+<span class="k">let</span> <span class="k">mut</span> count: <span class="t">HashMap</span>&lt;&amp;<span class="t">str</span>, <span class="t">i32</span>&gt; = <span class="t">HashMap</span>::<span class="m">new</span>();
+<span class="k">for</span> word <span class="k">in</span> &amp;words {
+    <span class="k">let</span> c = count.<span class="m">entry</span>(word).<span class="m">or_insert</span>(<span class="n">0</span>);
+    *c += <span class="n">1</span>;  <span class="c">// 解參考後遞增</span>
+}</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>String vs &amp;str——擁有與借用</h3>
+      <p>這是 Rust 字串最重要的觀念。<b><code>String</code></b>：堆積分配，擁有資料，可 push 字元、拼接。<b><code>&amp;str</code></b>：借用的字串切片，輕量，可來自 <code>String</code>、字面量或其他切片。<b><code>&amp;String</code> 自動強制轉換（coerce）成 <code>&amp;str</code></b>，因此函式參數應優先用 <code>&amp;str</code>，接受度更廣。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="c">// &amp;str：字面量，存在二進位區段，生命週期 'static</span>
+<span class="k">let</span> s1: &amp;<span class="t">str</span> = <span class="s">"hello"</span>;
+
+<span class="c">// String：堆積分配，擁有，可變</span>
+<span class="k">let</span> <span class="k">mut</span> s2 = <span class="t">String</span>::<span class="m">from</span>(<span class="s">"hello"</span>);
+s2.<span class="m">push_str</span>(<span class="s">", world"</span>);   <span class="c">// 附加 &amp;str</span>
+s2.<span class="m">push</span>(<span class="s">'!'</span>);              <span class="c">// 附加單一字元</span>
+
+<span class="c">// format! 不消耗所有權，最靈活</span>
+<span class="k">let</span> s3 = <span class="m">format!</span>(<span class="s">"{s1} {s2}"</span>);
+
+<span class="c">// 切片：從 String 借出 &amp;str</span>
+<span class="k">let</span> slice: &amp;<span class="t">str</span> = &amp;s2[<span class="n">0</span>..<span class="n">5</span>];   <span class="c">// "hello"</span>
+
+<span class="c">// &amp;String 自動轉 &amp;str（deref coercion）</span>
+<span class="k">fn</span> <span class="m">greet</span>(name: &amp;<span class="t">str</span>) {
+    <span class="m">println!</span>(<span class="s">"Hi, {name}"</span>);
+}
+greet(&amp;s2);   <span class="c">// &amp;String 傳入 &amp;str 參數：合法</span>
+greet(s1);    <span class="c">// &amp;str 直接傳入：當然也合法</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 函式參數的慣用原則</div>
+        <p>函式參數<b>優先用 <code>&amp;str</code> 而非 <code>&amp;String</code></b>——前者能接受字面量與 <code>String</code> 的借用，後者只能接受 <code>String</code>。同理，切片參數<b>優先用 <code>&amp;[T]</code> 而非 <code>&amp;Vec&lt;T&gt;</code></b>。這讓函式更通用，且不需要呼叫端做額外轉換。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>Iterator 初探——.iter().map().collect()</h3>
+      <p>Rust iterator 是<b>零成本抽象</b>——編譯器把鏈式呼叫最佳化成與手寫迴圈相同的機器碼。<code>.iter()</code> 產生借用 iterator；<code>.map(|x| …)</code> 轉換每個元素；<code>.collect()</code> 消耗 iterator 收集成新集合（型別推導決定目標型別）。Day 9 會深入 iterator adapter 全貌。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">iter_demo.py</span></div>
+<pre>nums = [<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>, <span class="n">4</span>]
+
+doubled = [n * <span class="n">2</span> <span class="k">for</span> n <span class="k">in</span> nums]
+
+total = <span class="m">sum</span>(nums)</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">let</span> nums = <span class="m">vec!</span>[<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>, <span class="n">4</span>];
+
+<span class="c">// map + collect：等同 list comprehension</span>
+<span class="k">let</span> doubled: <span class="t">Vec</span>&lt;<span class="t">i32</span>&gt; = nums.<span class="m">iter</span>()
+    .<span class="m">map</span>(|n| n * <span class="n">2</span>)
+    .<span class="m">collect</span>();
+
+<span class="c">// sum：消耗 iterator，回傳聚合值</span>
+<span class="k">let</span> total: <span class="t">i32</span> = nums.<span class="m">iter</span>().<span class="m">sum</span>();
+
+<span class="c">// filter + collect</span>
+<span class="k">let</span> evens: <span class="t">Vec</span>&lt;&amp;<span class="t">i32</span>&gt; = nums.<span class="m">iter</span>()
+    .<span class="m">filter</span>(|&amp;&amp;n| n % <span class="n">2</span> == <span class="n">0</span>)
+    .<span class="m">collect</span>();</pre>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>建立 <code>Vec&lt;i32&gt;</code>，<code>push</code> 五個數字；分別用 <code>v[i]</code> 和 <code>v.get(i)</code> 存取，觀察越界行為差異；用 <code>for n in &amp;v</code> 迭代印出所有元素。</li>
+        <li>用 <code>HashMap&lt;&amp;str, i32&gt;</code> 統計以下字串中每個單詞出現次數（用 <code>split_whitespace</code> 拆字），採用 <code>entry().or_insert(0)</code> 模式：<code>"hello world hello rust world rust rust"</code>。</li>
+        <li>寫函式 <code>fn longest(a: &amp;str, b: &amp;str) -&gt; &amp;str</code>（先忽略生命週期，看編譯器給什麼錯誤訊息）；再改成回傳 <code>String</code> 版本，用 <code>if a.len() &gt;= b.len() { a.to_string() } else { b.to_string() }</code> 規避。</li>
+        <li>用 <code>String::new()</code> 建立空字串，依序 <code>push_str</code> 三段文字；再用 <code>format!</code> 把三個 <code>&amp;str</code> 拼成一個新 <code>String</code>——不消耗原有字串。</li>
+        <li>把 <code>Vec&lt;i32&gt;</code> 中的所有元素乘以 3，用 <code>.iter().map(|n| n * 3).collect::&lt;Vec&lt;_&gt;&gt;()</code> 完成並印出結果；再用 <code>.iter().sum::&lt;i32&gt;()</code> 計算總和。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>entry</code> 回傳的是 <code>&amp;mut V</code>，記得加 <code>*</code> 解參考再做運算：<code>let c = count.entry(word).or_insert(0); *c += 1;</code>。<code>collect</code> 需要型別標注才能推導出目標集合型別。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d6c1"><span class="c-text">能用 <code>vec!</code> 建立 <code>Vec</code>，區分 <code>v[i]</code>（panic）與 <code>v.get(i)</code>（<code>Option</code>）的差別</span></li>
+      <li class="check"><input type="checkbox" data-check="d6c2"><span class="c-text">能用 <code>HashMap::entry().or_insert()</code> 模式做統計，理解為何這比 get-then-insert 更好</span></li>
+      <li class="check"><input type="checkbox" data-check="d6c3"><span class="c-text">說得出 <code>String</code> 與 <code>&amp;str</code> 的本質差別，並知道函式參數應優先選哪個</span></li>
+      <li class="check"><input type="checkbox" data-check="d6c4"><span class="c-text">能用 <code>push_str</code> / <code>format!</code> 拼接字串，並從 <code>String</code> 切出 <code>&amp;str</code> 切片</span></li>
+      <li class="check"><input type="checkbox" data-check="d6c5"><span class="c-text">能寫出 <code>.iter().map().collect()</code> 的基本鏈式呼叫並提供型別標注</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://doc.rust-lang.org/book/ch08-00-common-collections.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Rust Book · Ch 8 Collections</div>
+        <div class="r-desc">Vec、String、HashMap 的官方完整介紹，含常見操作範例</div>
+      </a>
+      <a href="https://rustlings.cool/" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">Rustlings · vecs / hashmaps / strings</div>
+        <div class="r-desc">三組練習題，直接對應本日三大主題，邊改邊學最有效</div>
+      </a>
+      <a href="https://doc.rust-lang.org/std/string/struct.String.html" target="_blank" rel="noopener">
+        <div class="r-kind">API</div>
+        <div class="r-title">std::string::String API</div>
+        <div class="r-desc">String 所有方法一覽：contains、replace、split_whitespace 等</div>
+      </a>
+      <a href="https://doc.rust-lang.org/std/collections/struct.HashMap.html" target="_blank" rel="noopener">
+        <div class="r-kind">API</div>
+        <div class="r-title">std::collections::HashMap API</div>
+        <div class="r-desc">entry API、retain、extend 等進階操作完整文件</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-05.html"><span class="dir">← 上一天</span><span class="pg-title">Day 05 · struct、enum 與模式比對</span></a>
+      <a class="next" href="day-07.html"><span class="dir">下一天 →</span><span class="pg-title">Day 07 · 錯誤處理：Result 與 ?</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 06 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

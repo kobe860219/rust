@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 08 · trait 與泛型 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-08">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 2 · 進階特性</span>
+      <span class="sep">/</span>
+      <b>Day 08</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-07.html">← Day 07</a>
+      <a href="day-09.html">Day 09 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 08 / 30</span>
+      <span class="week-pill">Week 2 · 工程習慣</span>
+    </div>
+    <h1 class="day-title reveal">trait 與泛型</h1>
+    <p class="lede reveal">trait 是 Rust 的「介面」，<b>泛型 + trait bound</b> 讓你寫零成本抽象——編譯器在編譯期把多型展開成具體型別，執行期沒有虛擬呼叫的代價。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">trait</span>
+      <span class="chip">generics</span>
+      <span class="chip">derive</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>定義 <code>trait</code> 與預設方法，並在多個型別上 <code>impl</code> 它。</li>
+      <li>寫泛型函式與泛型 <code>struct</code>，理解單型化（monomorphization）的意義。</li>
+      <li>用 trait bound（<code>T: Trait</code> 與 <code>where</code> 子句）約束泛型參數。</li>
+      <li>分清 <code>impl Trait</code>（靜態分派）與 <code>Box&lt;dyn Trait&gt;</code>（動態分派）的取捨。</li>
+      <li>用 <code>#[derive]</code> 自動實作 <code>Debug</code>、<code>Clone</code>、<code>PartialEq</code>、<code>Default</code> 等標準 trait。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 的 Protocol/ABC 在執行期鴨子定型，Rust 的 trait 在編譯期靜態驗證——概念一致，保證更強。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>Protocol / ABC</code><small>定義介面；執行期鴨子定型</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>trait</code><small>編譯期靜態驗證；零成本</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>duck typing</code><small>執行期才發現缺少方法</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>trait bound（編譯期）</code><small>缺少實作 → 編譯失敗，不會到執行期</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>__eq__ / __repr__</code><small>手動實作魔術方法</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>#[derive(PartialEq, Debug)]</code><small>編譯器自動生成實作</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>TypeVar / Generic[T]</code><small>型別提示層的泛型（執行期仍是 Any）</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>fn f&lt;T&gt;() / struct S&lt;T&gt;</code><small>真正的泛型，編譯期展開為具體型別</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>trait 定義與實作</h3>
+      <p>用 <code>trait</code> 宣告介面，可提供<b>預設方法實作</b>；各型別用 <code>impl Trait for Type</code> 覆寫或繼承預設。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">shapes.py</span></div>
+<pre><span class="k">from</span> abc <span class="k">import</span> ABC, abstractmethod
+
+<span class="k">class</span> <span class="t">Shape</span>(ABC):
+    <span class="k">@abstractmethod</span>
+    <span class="k">def</span> <span class="m">area</span>(<span class="n">self</span>) -&gt; <span class="t">float</span>:
+        ...
+
+    <span class="k">def</span> <span class="m">describe</span>(<span class="n">self</span>) -&gt; <span class="t">str</span>:
+        <span class="k">return</span> <span class="s">f"面積 = {self.area():.2f}"</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">trait</span> <span class="t">Shape</span> {
+    <span class="k">fn</span> <span class="m">area</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">f64</span>;
+
+    <span class="c">// 預設方法，可覆寫</span>
+    <span class="k">fn</span> <span class="m">describe</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">String</span> {
+        <span class="m">format!</span>(<span class="s">"面積 = {:.2}"</span>, <span class="k">self</span>.<span class="m">area</span>())
+    }
+}
+
+<span class="k">struct</span> <span class="t">Circle</span> { <span class="n">radius</span>: <span class="t">f64</span> }
+
+<span class="k">impl</span> <span class="t">Shape</span> <span class="k">for</span> <span class="t">Circle</span> {
+    <span class="k">fn</span> <span class="m">area</span>(&amp;<span class="k">self</span>) -&gt; <span class="t">f64</span> {
+        std::f64::consts::PI * <span class="k">self</span>.<span class="n">radius</span> * <span class="k">self</span>.<span class="n">radius</span>
+    }
+}</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>泛型函式與泛型 struct</h3>
+      <p>在 <code>&lt;T&gt;</code> 後加 trait bound，編譯器會為每個具體型別生成一份專屬程式碼（<b>單型化</b>），執行期速度等同手寫具體函式。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span></div>
+<pre><span class="c">// 泛型函式：T 必須能比大小</span>
+<span class="k">fn</span> <span class="m">largest</span>&lt;<span class="t">T</span>: <span class="t">PartialOrd</span>&gt;(list: &amp;[<span class="t">T</span>]) -&gt; &amp;<span class="t">T</span> {
+    <span class="k">let mut</span> <span class="n">biggest</span> = &amp;list[<span class="n">0</span>];
+    <span class="k">for</span> <span class="n">item</span> <span class="k">in</span> list {
+        <span class="k">if</span> <span class="n">item</span> &gt; <span class="n">biggest</span> {
+            <span class="n">biggest</span> = <span class="n">item</span>;
+        }
+    }
+    <span class="n">biggest</span>
+}
+
+<span class="c">// 泛型 struct</span>
+<span class="k">struct</span> <span class="t">Wrapper</span>&lt;<span class="t">T</span>&gt; {
+    <span class="n">value</span>: <span class="t">T</span>,
+}
+
+<span class="k">impl</span>&lt;<span class="t">T</span>&gt; <span class="t">Wrapper</span>&lt;<span class="t">T</span>&gt; {
+    <span class="k">fn</span> <span class="m">new</span>(<span class="n">value</span>: <span class="t">T</span>) -&gt; <span class="t">Self</span> {
+        <span class="t">Wrapper</span> { <span class="n">value</span> }
+    }
+    <span class="k">fn</span> <span class="m">get</span>(&amp;<span class="k">self</span>) -&gt; &amp;<span class="t">T</span> {
+        &amp;<span class="k">self</span>.<span class="n">value</span>
+    }
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>trait bound 與 where 子句</h3>
+      <p>多個 bound 用 <code>+</code> 連接；參數複雜時改用 <code>where</code> 子句讓簽章更易讀。<code>impl Trait</code> 可用在參數或回傳位置，讓編譯器自動推斷具體型別。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span></div>
+<pre><span class="c">// 多 bound，行內寫法</span>
+<span class="k">fn</span> <span class="m">print_largest</span>&lt;<span class="t">T</span>: <span class="t">PartialOrd</span> + <span class="t">std::fmt::Display</span>&gt;(list: &amp;[<span class="t">T</span>]) {
+    <span class="m">println!</span>(<span class="s">"{}"</span>, <span class="m">largest</span>(<span class="n">list</span>));
+}
+
+<span class="c">// where 子句（等價，更清楚）</span>
+<span class="k">fn</span> <span class="m">print_largest2</span>&lt;<span class="t">T</span>&gt;(list: &amp;[<span class="t">T</span>])
+<span class="k">where</span>
+    <span class="t">T</span>: <span class="t">PartialOrd</span> + <span class="t">std::fmt::Display</span>,
+{
+    <span class="m">println!</span>(<span class="s">"{}"</span>, <span class="m">largest</span>(<span class="n">list</span>));
+}
+
+<span class="c">// impl Trait 語法糖（參數位置）</span>
+<span class="k">fn</span> <span class="m">notify</span>(<span class="n">item</span>: &amp;<span class="k">impl</span> <span class="t">Shape</span>) {
+    <span class="m">println!</span>(<span class="s">"{}"</span>, <span class="n">item</span>.<span class="m">describe</span>());
+}
+
+<span class="c">// impl Trait 回傳位置（回傳型別由編譯器推斷）</span>
+<span class="k">fn</span> <span class="m">make_shape</span>() -&gt; <span class="k">impl</span> <span class="t">Shape</span> {
+    <span class="t">Circle</span> { <span class="n">radius</span>: <span class="n">1.0</span> }
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>靜態分派 vs 動態分派</h3>
+      <p><b>靜態分派</b>（泛型 / <code>impl Trait</code>）：編譯期單型化，零額外成本，但每種型別一份程式碼（binary 略大）。<b>動態分派</b>（<code>Box&lt;dyn Trait&gt;</code>）：執行期查 vtable，可存放不同型別在同一容器，但有一次間接呼叫的微小開銷。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">靜態分派</span></div>
+<pre><span class="c">// 編譯期展開，零成本</span>
+<span class="k">fn</span> <span class="m">total_area</span>(<span class="n">s</span>: &amp;<span class="k">impl</span> <span class="t">Shape</span>) -&gt; <span class="t">f64</span> {
+    <span class="n">s</span>.<span class="m">area</span>()
+}</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">動態分派</span></div>
+<pre><span class="c">// 異質集合，執行期分派</span>
+<span class="k">let</span> <span class="n">shapes</span>: <span class="t">Vec</span>&lt;<span class="t">Box</span>&lt;<span class="k">dyn</span> <span class="t">Shape</span>&gt;&gt; = <span class="m">vec!</span>[
+    <span class="t">Box</span>::<span class="m">new</span>(<span class="t">Circle</span> { <span class="n">radius</span>: <span class="n">1.0</span> }),
+    <span class="t">Box</span>::<span class="m">new</span>(<span class="t">Rect</span> { <span class="n">w</span>: <span class="n">2.0</span>, <span class="n">h</span>: <span class="n">3.0</span> }),
+];
+<span class="k">for</span> <span class="n">s</span> <span class="k">in</span> &amp;<span class="n">shapes</span> {
+    <span class="m">println!</span>(<span class="s">"{}"</span>, <span class="n">s</span>.<span class="m">area</span>());
+}</pre>
+        </div>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 何時用 dyn Trait？</div>
+        <p>需要在<b>執行期</b>決定型別（如從設定檔載入外掛），或要把不同型別放進同一個 <code>Vec</code>，才用 <code>Box&lt;dyn Trait&gt;</code>。一般情況優先選泛型（靜態分派），更快且錯誤訊息更清楚。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">05</span>derive 與標準 trait</h3>
+      <p><code>#[derive(...)]</code> 讓編譯器自動生成常用 trait 的實作——省掉大量樣板程式碼。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span></div>
+<pre><span class="k">#[derive(Debug, Clone, PartialEq, Default)]</span>
+<span class="k">struct</span> <span class="t">Point</span> {
+    <span class="n">x</span>: <span class="t">f64</span>,
+    <span class="n">y</span>: <span class="t">f64</span>,
+}
+
+<span class="k">fn</span> <span class="m">main</span>() {
+    <span class="k">let</span> <span class="n">p1</span> = <span class="t">Point</span> { <span class="n">x</span>: <span class="n">1.0</span>, <span class="n">y</span>: <span class="n">2.0</span> };
+    <span class="k">let</span> <span class="n">p2</span> = <span class="n">p1</span>.<span class="m">clone</span>();           <span class="c">// Clone</span>
+    <span class="m">println!</span>(<span class="s">"{:?}"</span>, <span class="n">p1</span>);           <span class="c">// Debug</span>
+    <span class="m">println!</span>(<span class="s">"{}"</span>, <span class="n">p1</span> == <span class="n">p2</span>);       <span class="c">// PartialEq → true</span>
+    <span class="k">let</span> <span class="n">origin</span>: <span class="t">Point</span> = <span class="t">Default</span>::<span class="m">default</span>(); <span class="c">// Default → (0.0, 0.0)</span>
+    <span class="m">println!</span>(<span class="s">"{:?}"</span>, <span class="n">origin</span>);
+}
+
+<span class="c">// 手動實作 Display（derive 不支援）</span>
+<span class="k">impl</span> std::fmt::<span class="t">Display</span> <span class="k">for</span> <span class="t">Point</span> {
+    <span class="k">fn</span> <span class="m">fmt</span>(&amp;<span class="k">self</span>, <span class="n">f</span>: &amp;<span class="k">mut</span> std::fmt::<span class="t">Formatter</span>) -&gt; std::fmt::<span class="t">Result</span> {
+        <span class="m">write!</span>(<span class="n">f</span>, <span class="s">"({}, {})"</span>, <span class="k">self</span>.<span class="n">x</span>, <span class="k">self</span>.<span class="n">y</span>)
+    }
+}</pre>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>Rust 泛型是<b>編譯期多型</b>，<code>Box&lt;dyn Trait&gt;</code> 是<b>執行期多型</b>。優先選泛型，當你真的需要異質容器或外掛架構再換 <code>dyn</code>——clippy 會提醒你。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>定義 <code>Shape</code> trait（含 <code>area(&amp;self) -&gt; f64</code> 與預設 <code>describe</code>），分別為 <code>Circle</code> 與 <code>Rect</code> 實作它。</li>
+        <li>寫泛型函式 <code>largest&lt;T: PartialOrd&gt;</code>，測試 <code>&amp;[i32]</code> 與 <code>&amp;[f64]</code> 兩種型別都能用。</li>
+        <li>建立 <code>Vec&lt;Box&lt;dyn Shape&gt;&gt;</code>，把 <code>Circle</code> 與 <code>Rect</code> 一起放入，用 <code>for</code> 迴圈印出每個的 <code>area()</code>。</li>
+        <li>為 <code>Point</code> struct 加上 <code>#[derive(Debug, Clone, PartialEq)]</code>，用 <code>{:?}</code> 印出並驗證 <code>==</code> 可用。</li>
+        <li>手動為 <code>Point</code> 實作 <code>std::fmt::Display</code>，使 <code>println!("{}", p)</code> 印出 <code>(x, y)</code> 格式。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>實作 <code>Display</code> 時，需 <code>use std::fmt;</code>，方法簽章為 <code>fn fmt(&amp;self, f: &amp;mut fmt::Formatter) -&gt; fmt::Result</code>，內部用 <code>write!(f, ...)</code> 而非 <code>println!</code>。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d8c1"><span class="c-text">能定義 trait、提供預設方法，並在兩個以上型別上 impl 它</span></li>
+      <li class="check"><input type="checkbox" data-check="d8c2"><span class="c-text">寫得出泛型函式並加上正確的 trait bound（T: PartialOrd 等）</span></li>
+      <li class="check"><input type="checkbox" data-check="d8c3"><span class="c-text">說得清楚 impl Trait 與 Box&lt;dyn Trait&gt; 的分派時機差異</span></li>
+      <li class="check"><input type="checkbox" data-check="d8c4"><span class="c-text">成功用 Vec&lt;Box&lt;dyn Shape&gt;&gt; 存放異質型別並呼叫方法</span></li>
+      <li class="check"><input type="checkbox" data-check="d8c5"><span class="c-text">用 #[derive] 自動生成 Debug/Clone/PartialEq，並手動實作 Display</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://doc.rust-lang.org/book/ch10-00-generics.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Rust Book — Ch 10</div>
+        <div class="r-desc">泛型、trait、生命週期三合一章節，本日核心</div>
+      </a>
+      <a href="https://rustlings.cool/" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">Rustlings — traits / generics</div>
+        <div class="r-desc">用小練習驗證理解，推薦完成 traits1–5 與 generics1–3</div>
+      </a>
+      <a href="https://doc.rust-lang.org/std/fmt/trait.Display.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">std::fmt::Display</div>
+        <div class="r-desc">Display 與 Debug 的差異與實作範例</div>
+      </a>
+      <a href="https://doc.rust-lang.org/reference/attributes/derive.html" target="_blank" rel="noopener">
+        <div class="r-kind">Reference</div>
+        <div class="r-title">Derive 巨集參考</div>
+        <div class="r-desc">所有可 derive 的標準 trait 完整清單</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-07.html"><span class="dir">← 上一天</span><span class="pg-title">Day 07 · 錯誤處理：Result 與 ?</span></a>
+      <a class="next" href="day-09.html"><span class="dir">下一天 →</span><span class="pg-title">Day 09 · 迭代器與閉包</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 08 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

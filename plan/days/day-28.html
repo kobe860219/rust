@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 28 · CI 流水線 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-28">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 4 · 收尾</span>
+      <span class="sep">/</span>
+      <b>Day 28</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-27.html">← Day 27</a>
+      <a href="day-29.html">Day 29 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 28 / 30</span>
+      <span class="week-pill">Week 4 · 業界水準</span>
+    </div>
+    <h1 class="day-title reveal">CI 流水線</h1>
+    <p class="lede reveal">每次 push 自動 build / test / clippy / fmt——讓品質有守門員。Rust 的工具鏈整合讓 CI 設定<b>比 Python 更簡潔</b>，clippy 直接把 lint 當錯誤擋 PR。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">GitHub Actions</span>
+      <span class="chip">CI</span>
+      <span class="chip">clippy</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>寫 <code>.github/workflows/ci.yml</code>，在 push / PR 時自動觸發 <code>cargo build</code>、<code>cargo test</code>。</li>
+      <li>使用 <code>dtolnay/rust-toolchain</code> 固定工具鏈版本，<code>Swatinem/rust-cache</code> 快取 <code>~/.cargo</code> 與 <code>target/</code>。</li>
+      <li>加入 <code>cargo clippy -- -D warnings</code>（把 lint 當編譯錯誤）與 <code>cargo fmt --check</code> 守格式。</li>
+      <li>（選做）整合 <code>cargo-llvm-cov</code> 輸出覆蓋率、build &amp;&amp; push Docker image、<code>cargo-deny</code> 檢查相依授權。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>GitHub Actions + pytest</code><small>setup-python → pip install → pytest</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>GitHub Actions + cargo test</code><small>rust-toolchain → cargo build → cargo test</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>flake8 / ruff / black --check</code><small>lint 與格式守門員</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>cargo clippy -D warnings / cargo fmt --check</code><small>內建工具，無需額外安裝</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>tox / nox matrix</code><small>多 Python 版本矩陣測試</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>matrix: toolchain: [stable, beta]</code><small>選配；日常只需 stable 即可</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>workflow 基本結構</h3>
+      <p><code>on: [push, pull_request]</code> 讓每次 commit 與 PR 都觸發 CI。<code>dtolnay/rust-toolchain</code> 比直接用 <code>rustup</code> 更穩定，版本釘在 <code>stable</code>（或指定版本號）。<code>Swatinem/rust-cache</code> 快取 Cargo registry 與編譯產物，通常能省下 60–80% 的建置時間。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">.github/workflows/ci.yml</span></div>
+<pre><span class="k">name:</span> CI
+
+<span class="k">on:</span>
+  <span class="n">push:</span>
+    <span class="k">branches:</span> [<span class="s">"main"</span>]
+  <span class="n">pull_request:</span>
+
+<span class="k">env:</span>
+  CARGO_TERM_COLOR: always
+
+<span class="k">jobs:</span>
+  <span class="n">ci:</span>
+    <span class="k">runs-on:</span> ubuntu-latest
+
+    <span class="k">steps:</span>
+      - <span class="k">uses:</span> actions/checkout@v4
+
+      - <span class="k">name:</span> Install Rust toolchain
+        <span class="k">uses:</span> dtolnay/rust-toolchain@stable
+        <span class="k">with:</span>
+          <span class="k">components:</span> clippy, rustfmt
+
+      - <span class="k">name:</span> Cache Cargo
+        <span class="k">uses:</span> Swatinem/rust-cache@v2</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>build 與 test</h3>
+      <p><code>cargo build --verbose</code> 讓 CI log 詳細輸出，方便排查問題。<code>cargo test</code> 跑所有單元測試與整合測試；測試失敗則 step 回傳非零 exit code，GitHub Actions 自動標記 job 失敗並擋 PR merge。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">.github/workflows/ci.yml（接續）</span></div>
+<pre>      - <span class="k">name:</span> Build
+        <span class="k">run:</span> cargo build --verbose
+
+      - <span class="k">name:</span> Test
+        <span class="k">run:</span> cargo test --verbose
+        <span class="k">env:</span>
+          <span class="c"># 整合測試若需要 DB URL</span>
+          DATABASE_URL: <span class="s">"sqlite::memory:"</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 測試輸出預設被吞掉</div>
+        <p>cargo test 只在測試失敗時才顯示 <code>println!</code> 輸出。若想在 CI log 看到所有輸出，加 <code>-- --nocapture</code> 旗標：<code>cargo test -- --nocapture</code>。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>品質守門：clippy 與 fmt</h3>
+      <p><code>-- -D warnings</code> 把所有 clippy 警告升格為錯誤，任何 lint 問題都會讓 CI 紅燈。<code>cargo fmt --check</code> 只驗格式是否符合標準，不修改檔案——格式不符就失敗。這兩個 step 是「<b>把 reviewer 的眼睛自動化</b>」。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">.github/workflows/ci.yml（接續）</span></div>
+<pre>      - <span class="k">name:</span> Clippy
+        <span class="k">run:</span> cargo clippy --all-targets --all-features -- -D warnings
+
+      - <span class="k">name:</span> Format check
+        <span class="k">run:</span> cargo fmt --all -- --check</pre>
+      </div>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">違反 clippy（CI 紅燈）</span></div>
+<pre><span class="k">let</span> v: <span class="t">Vec</span>&lt;<span class="k">i32</span>&gt; = <span class="t">Vec</span>::new();
+<span class="k">if</span> v.len() == 0 {   <span class="c">// clippy: is_empty</span>
+    <span class="m">println!</span>(<span class="s">"empty"</span>);
+}</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">修正後（CI 綠燈）</span></div>
+<pre><span class="k">let</span> v: <span class="t">Vec</span>&lt;<span class="k">i32</span>&gt; = <span class="t">Vec</span>::new();
+<span class="k">if</span> v.<span class="m">is_empty</span>() {
+    <span class="m">println!</span>(<span class="s">"empty"</span>);
+}</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>進階選配</h3>
+      <p>基本 CI 跑通之後，可以逐步加入以下強化項目。每項都是獨立 step，按需加入即可。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">選配 step（擇一或全部加入）</span></div>
+<pre><span class="c"># 覆蓋率（需先 cargo install cargo-llvm-cov）</span>
+      - <span class="k">name:</span> Coverage
+        <span class="k">run:</span> |
+          cargo llvm-cov --lcov --output-path lcov.info
+          <span class="c"># 上傳到 Codecov / Coveralls</span>
+
+<span class="c"># 相依授權與弱點掃描</span>
+      - <span class="k">name:</span> Deny check
+        <span class="k">run:</span> cargo deny check
+
+<span class="c"># Build &amp;&amp; push Docker image（PR 通過後）</span>
+      - <span class="k">name:</span> Build image
+        <span class="k">if:</span> github.ref == <span class="s">'refs/heads/main'</span>
+        <span class="k">run:</span> |
+          docker build -t ghcr.io/<span class="n">${{ github.repository }}</span>:latest .
+          docker push ghcr.io/<span class="n">${{ github.repository }}</span>:latest</pre>
+      </div>
+
+      <div class="note">
+        <div class="n">ⓘ README 徽章</div>
+        <p>CI 跑起來後在 README 加上狀態徽章：在 GitHub Actions 頁面點選 workflow → 右上角「Create status badge」，複製 Markdown 貼到 <code>README.md</code>。每次 push 自動更新顯示通過 / 失敗。</p>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>Python CI 需要管虛擬環境、pip 快取、多版本矩陣；Rust CI 的核心只有四行：<b>checkout → rust-toolchain → rust-cache → cargo test</b>。clippy 和 fmt 已內建於工具鏈，不需要另外安裝第三方 linter——這正是「電池內建」在靜態型別語言的體現。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>建立 <code>.github/workflows/ci.yml</code>，包含 checkout、<code>dtolnay/rust-toolchain@stable</code>（components: clippy, rustfmt）、<code>Swatinem/rust-cache@v2</code>、<code>cargo build</code>、<code>cargo test</code>、<code>cargo clippy -- -D warnings</code>、<code>cargo fmt --check</code> 等 step。</li>
+        <li>push 到 GitHub，確認 Actions tab 出現綠燈；點入 log 確認各 step 都通過。</li>
+        <li>故意寫一段 clippy 不喜歡的程式碼（例如 <code>if v.len() == 0</code>），push 後確認 CI 紅燈，修正後再 push 看恢復綠燈。</li>
+        <li>加入 <code>Swatinem/rust-cache</code> 後，第二次觸發 CI 確認 Cargo 快取命中（log 出現 cache hit）。</li>
+        <li>在 <code>README.md</code> 加上 CI 狀態徽章，確認徽章顯示 passing。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>cargo clippy --all-targets</code> 會同時檢查 <code>tests/</code>、<code>examples/</code> 等目錄下的程式碼。若整合測試裡有 clippy 警告也會被抓到——這正是我們要的效果。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d28c1"><span class="c-text"><code>ci.yml</code> push 後 GitHub Actions 顯示綠燈，所有 step 通過</span></li>
+      <li class="check"><input type="checkbox" data-check="d28c2"><span class="c-text">第二次觸發 CI 時 Rust cache 命中，build 時間明顯縮短</span></li>
+      <li class="check"><input type="checkbox" data-check="d28c3"><span class="c-text">故意觸發 clippy 警告後 CI 紅燈，修正後恢復綠燈</span></li>
+      <li class="check"><input type="checkbox" data-check="d28c4"><span class="c-text"><code>cargo fmt --check</code> step 存在，格式不符時 CI 失敗</span></li>
+      <li class="check"><input type="checkbox" data-check="d28c5"><span class="c-text">README 有 CI 狀態徽章，顯示目前 passing</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://github.com/dtolnay/rust-toolchain" target="_blank" rel="noopener">
+        <div class="r-kind">Action</div>
+        <div class="r-title">dtolnay/rust-toolchain</div>
+        <div class="r-desc">業界標準的 Rust 工具鏈 Action，支援版本固定與 components 安裝</div>
+      </a>
+      <a href="https://github.com/Swatinem/rust-cache" target="_blank" rel="noopener">
+        <div class="r-kind">Action</div>
+        <div class="r-title">Swatinem/rust-cache</div>
+        <div class="r-desc">快取 ~/.cargo 與 target/ 目錄，大幅加速後續 CI 執行</div>
+      </a>
+      <a href="https://docs.github.com/en/actions/writing-workflows/quickstart" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">GitHub Actions for Rust</div>
+        <div class="r-desc">官方 workflow 語法文件與 Rust 相關最佳實踐</div>
+      </a>
+      <a href="https://github.com/marketplace/actions/rust-clippy-check" target="_blank" rel="noopener">
+        <div class="r-kind">Action</div>
+        <div class="r-title">clippy-check Action</div>
+        <div class="r-desc">把 clippy 結果以 PR annotation 方式呈現，直接在 diff 看到警告位置</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-27.html"><span class="dir">← 上一天</span><span class="pg-title">Day 27 · 容器化</span></a>
+      <a class="next" href="day-29.html"><span class="dir">下一天 →</span><span class="pg-title">Day 29 · 文件與打磨</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 28 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 11 · 智慧指標與內部可變性 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-11">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 2 · 進階特性</span>
+      <span class="sep">/</span>
+      <b>Day 11</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-10.html">← Day 10</a>
+      <a href="day-12.html">Day 12 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 11 / 30</span>
+      <span class="week-pill">Week 2 · 工程習慣</span>
+    </div>
+    <h1 class="day-title reveal">智慧指標與內部可變性</h1>
+    <p class="lede reveal">當所有權樹不夠用時——<b>Box</b>、<b>Rc</b>、<b>RefCell</b>、<b>Arc</b> 提供堆積配置、共享所有權與內部可變性。這些是 Rust 的「逃生艙」，了解它們才能處理真實世界的複雜資料結構。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">Box</span>
+      <span class="chip">Rc/Arc</span>
+      <span class="chip">RefCell</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>Box&lt;T&gt;</code> 做堆積配置、定義遞迴型別、以 <code>Box&lt;dyn Trait&gt;</code> 實現動態派發。</li>
+      <li>用 <code>Rc&lt;T&gt;</code> 在單執行緒中共享所有權，理解 <code>Rc::clone</code> 與 <code>Rc::strong_count</code>。</li>
+      <li>用 <code>RefCell&lt;T&gt;</code> 做內部可變性，知道執行期借用檢查違規會 panic。</li>
+      <li>組合 <code>Rc&lt;RefCell&lt;T&gt;&gt;</code> 實現可變共享資料，並對比 <code>Arc&lt;Mutex&lt;T&gt;&gt;</code> 的跨執行緒版本。</li>
+      <li>判斷何時該用哪個智慧指標——並記住「先用所有權與借用」才是第一選擇。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 物件天生就是參考計數共享；Rust 預設獨佔所有權，需要共享時必須顯式選擇。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>x = SomeObject()</code><small>物件預設在堆積，自動參考計數（CPython）</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>let x = Box::new(SomeStruct {..})</code><small>顯式堆積配置，所有權仍唯一</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>a = obj; b = obj</code><small>隱式共享，兩者指向同一物件</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>let a = Rc::new(v); let b = Rc::clone(&amp;a)</code><small>顯式共享，需要 Rc（單執行緒）</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>obj.field = 42</code><small>隨時可變更物件內容</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>cell.borrow_mut().field = 42</code><small>RefCell 提供執行期借用檢查的內部可變性</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>threading.Lock() + 物件</code><small>多執行緒需手動加鎖</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>Arc::new(Mutex::new(v))</code><small>跨執行緒共享，鎖內建在型別中</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>Box&lt;T&gt;——堆積配置與遞迴型別</h3>
+      <p><code>Box&lt;T&gt;</code> 是最簡單的智慧指標：把值放到堆積（heap），指標本身在堆疊（stack）。主要用途有三：<b>遞迴型別</b>（大小在編譯期未知）、<b>大型資料避免複製</b>、以及 <code>Box&lt;dyn Trait&gt;</code> 做動態派發。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">expr.py</span></div>
+<pre><span class="k">class</span> <span class="t">Expr</span>:
+    <span class="k">pass</span>
+
+<span class="k">class</span> <span class="t">Num</span>(<span class="t">Expr</span>):
+    <span class="k">def</span> <span class="m">__init__</span>(<span class="n">self</span>, v):
+        <span class="n">self</span>.v = v
+
+<span class="k">class</span> <span class="t">Add</span>(<span class="t">Expr</span>):
+    <span class="k">def</span> <span class="m">__init__</span>(<span class="n">self</span>, l, r):
+        <span class="n">self</span>.l = l   <span class="c"># 隱式 heap + 參考</span>
+        <span class="n">self</span>.r = r</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">enum</span> <span class="t">Expr</span> {
+    Num(<span class="t">i64</span>),
+    <span class="c">// 遞迴：Box 讓大小確定</span>
+    Add(<span class="t">Box</span>&lt;<span class="t">Expr</span>&gt;, <span class="t">Box</span>&lt;<span class="t">Expr</span>&gt;),
+}
+
+<span class="k">fn</span> <span class="m">eval</span>(e: &amp;<span class="t">Expr</span>) -&gt; <span class="t">i64</span> {
+    <span class="k">match</span> e {
+        <span class="t">Expr</span>::Num(v) =&gt; *v,
+        <span class="t">Expr</span>::Add(l, r) =&gt;
+            <span class="m">eval</span>(l) + <span class="m">eval</span>(r),
+    }
+}</pre>
+        </div>
+      </div>
+      <p><code>Box&lt;dyn Trait&gt;</code> 讓你在執行期存放不同型別的 trait 物件：</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">trait</span> <span class="t">Animal</span> {
+    <span class="k">fn</span> <span class="m">speak</span>(&amp;<span class="n">self</span>) -&gt; &amp;<span class="k">str</span>;
+}
+
+<span class="k">struct</span> <span class="t">Dog</span>;
+<span class="k">struct</span> <span class="t">Cat</span>;
+
+<span class="k">impl</span> <span class="t">Animal</span> <span class="k">for</span> <span class="t">Dog</span> {
+    <span class="k">fn</span> <span class="m">speak</span>(&amp;<span class="n">self</span>) -&gt; &amp;<span class="k">str</span> { <span class="s">"Woof"</span> }
+}
+<span class="k">impl</span> <span class="t">Animal</span> <span class="k">for</span> <span class="t">Cat</span> {
+    <span class="k">fn</span> <span class="m">speak</span>(&amp;<span class="n">self</span>) -&gt; &amp;<span class="k">str</span> { <span class="s">"Meow"</span> }
+}
+
+<span class="k">let</span> animals: <span class="t">Vec</span>&lt;<span class="t">Box</span>&lt;<span class="k">dyn</span> <span class="t">Animal</span>&gt;&gt; =
+    <span class="m">vec!</span>[<span class="t">Box</span>::new(<span class="t">Dog</span>), <span class="t">Box</span>::new(<span class="t">Cat</span>)];
+
+<span class="k">for</span> a <span class="k">in</span> &amp;animals {
+    <span class="m">println!</span>(<span class="s">"{}"</span>, a.<span class="m">speak</span>());
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>Rc&lt;T&gt;——單執行緒共享所有權</h3>
+      <p><code>Rc&lt;T&gt;</code>（Reference Counted）讓多個擁有者共享同一份資料。呼叫 <code>Rc::clone(&amp;x)</code> 只增加參考計數，不複製資料；當最後一個 <code>Rc</code> 被丟棄時，資料才被清理。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">use</span> <span class="t">std</span>::<span class="t">rc</span>::<span class="t">Rc</span>;
+
+<span class="k">let</span> a = <span class="t">Rc</span>::new(<span class="m">vec!</span>[<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>]);
+<span class="k">let</span> b = <span class="t">Rc</span>::clone(&amp;a);  <span class="c">// 計數變 2，不複製 Vec</span>
+<span class="k">let</span> c = <span class="t">Rc</span>::clone(&amp;a);  <span class="c">// 計數變 3</span>
+
+<span class="m">println!</span>(<span class="s">"count = {}"</span>, <span class="t">Rc</span>::strong_count(&amp;a)); <span class="c">// 3</span>
+<span class="m">println!</span>(<span class="s">"{:?}"</span>, b);   <span class="c">// [1, 2, 3]</span>
+
+<span class="m">drop</span>(c);
+<span class="m">println!</span>(<span class="s">"count = {}"</span>, <span class="t">Rc</span>::strong_count(&amp;a)); <span class="c">// 2</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ Rc 不是執行緒安全的</div>
+        <p><code>Rc&lt;T&gt;</code> 沒有實作 <code>Send</code>，無法跨執行緒傳遞。多執行緒場景請用 <code>Arc&lt;T&gt;</code>。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>RefCell&lt;T&gt; 與 Rc&lt;RefCell&lt;T&gt;&gt;</h3>
+      <p><code>RefCell&lt;T&gt;</code> 把借用檢查推遲到<b>執行期</b>：<code>borrow()</code> 給不可變借用，<code>borrow_mut()</code> 給可變借用——違反規則時 <b>panic</b>（不是編譯錯誤）。<code>Rc&lt;RefCell&lt;T&gt;&gt;</code> 是在單執行緒中同時擁有「共享」與「可變」的慣用組合。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">use</span> <span class="t">std</span>::<span class="t">rc</span>::<span class="t">Rc</span>;
+<span class="k">use</span> <span class="t">std</span>::<span class="t">cell</span>::<span class="t">RefCell</span>;
+
+<span class="k">let</span> shared = <span class="t">Rc</span>::new(<span class="t">RefCell</span>::new(<span class="m">vec!</span>[<span class="n">1</span>, <span class="n">2</span>]));
+<span class="k">let</span> a = <span class="t">Rc</span>::clone(&amp;shared);
+<span class="k">let</span> b = <span class="t">Rc</span>::clone(&amp;shared);
+
+<span class="c">// a 透過可變借用追加元素</span>
+a.<span class="m">borrow_mut</span>().<span class="m">push</span>(<span class="n">3</span>);
+
+<span class="c">// b 讀取到最新資料</span>
+<span class="m">println!</span>(<span class="s">"{:?}"</span>, b.<span class="m">borrow</span>()); <span class="c">// [1, 2, 3]</span>
+
+<span class="c">// 以下會 panic：同時持有可變與不可變借用</span>
+<span class="c">// let _r = shared.borrow();</span>
+<span class="c">// let _m = shared.borrow_mut(); // panic!</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>Arc&lt;T&gt; + Mutex&lt;T&gt;——跨執行緒共享</h3>
+      <p><code>Arc&lt;T&gt;</code>（Atomic Reference Counted）是 <code>Rc&lt;T&gt;</code> 的執行緒安全版本，使用原子操作更新計數。搭配 <code>Mutex&lt;T&gt;</code> 提供可變存取，形成跨執行緒的標準慣用法。Day 15 async 會大量用到這個組合。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">use</span> <span class="t">std</span>::<span class="t">sync</span>::{<span class="t">Arc</span>, <span class="t">Mutex</span>};
+<span class="k">use</span> <span class="t">std</span>::<span class="t">thread</span>;
+
+<span class="k">let</span> counter = <span class="t">Arc</span>::new(<span class="t">Mutex</span>::new(<span class="n">0_i32</span>));
+<span class="k">let</span> <span class="k">mut</span> handles = <span class="m">vec!</span>[];
+
+<span class="k">for</span> _ <span class="k">in</span> <span class="n">0</span>..<span class="n">5</span> {
+    <span class="k">let</span> c = <span class="t">Arc</span>::clone(&amp;counter);
+    <span class="k">let</span> h = <span class="t">thread</span>::<span class="m">spawn</span>(<span class="k">move</span> || {
+        <span class="k">let</span> <span class="k">mut</span> n = c.<span class="m">lock</span>().<span class="m">unwrap</span>();
+        *n += <span class="n">1</span>;
+    });
+    handles.<span class="m">push</span>(h);
+}
+
+<span class="k">for</span> h <span class="k">in</span> handles { h.<span class="m">join</span>().<span class="m">unwrap</span>(); }
+<span class="m">println!</span>(<span class="s">"count = {}"</span>, *counter.<span class="m">lock</span>().<span class="m">unwrap</span>()); <span class="c">// 5</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 先用所有權與借用，這些是逃生艙</div>
+        <p>能用 <b>所有權</b>（移動語義）和 <b>&amp;/&amp;mut 借用</b> 解決的問題，就不需要智慧指標。<code>Box</code>、<code>Rc</code>、<code>RefCell</code>、<code>Arc</code> 是特定場景的工具，過度使用會讓程式難以推理。</p>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>用 <code>Box</code> 定義遞迴 <code>enum Expr</code>（含 <code>Num(i64)</code> 與 <code>Add(Box&lt;Expr&gt;, Box&lt;Expr&gt;)</code>），寫 <code>eval</code> 函式遞迴求值。</li>
+        <li>用 <code>Rc::new</code> 建立共享 <code>String</code>，clone 出三份，用 <code>Rc::strong_count</code> 觀察計數變化，再逐一 <code>drop</code> 觀察歸零。</li>
+        <li>用 <code>Rc&lt;RefCell&lt;Vec&lt;i32&gt;&gt;&gt;</code> 建立可變共享 Vec：克隆兩個 handle，分別透過 <code>borrow_mut()</code> 推入元素，最後印出完整內容。</li>
+        <li>建立 <code>Arc&lt;Mutex&lt;i32&gt;&gt;</code>，spawn 四個執行緒各加 1，join 後印出結果是否等於 4。</li>
+        <li>（選）試著在 <code>RefCell</code> 上同時持有 <code>borrow()</code> 與 <code>borrow_mut()</code>，觀察 panic 訊息。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>Rc::clone(&amp;x)</code> 與 <code>x.clone()</code> 語義相同，前者更清楚表達「只增計數」的意圖。<code>borrow_mut()</code> 返回 <code>RefMut&lt;T&gt;</code>，會在 drop 時釋放借用——不要把它存進變數後再呼叫 <code>borrow()</code>。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d11c1"><span class="c-text">能說出 <code>Box&lt;T&gt;</code> 的三個主要使用場景（堆積、遞迴、dyn Trait）</span></li>
+      <li class="check"><input type="checkbox" data-check="d11c2"><span class="c-text">理解 <code>Rc::clone</code> 只增計數、<code>drop</code> 後計數遞減的行為</span></li>
+      <li class="check"><input type="checkbox" data-check="d11c3"><span class="c-text">能用 <code>Rc&lt;RefCell&lt;T&gt;&gt;</code> 寫出可變共享結構，並知道違規會 panic 而非編譯錯誤</span></li>
+      <li class="check"><input type="checkbox" data-check="d11c4"><span class="c-text">能分辨 <code>Rc</code>（單執行緒）vs <code>Arc</code>（跨執行緒）的使用時機</span></li>
+      <li class="check"><input type="checkbox" data-check="d11c5"><span class="c-text">記得「先用所有權與借用」——智慧指標是特定場景的逃生艙</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://doc.rust-lang.org/book/ch15-00-smart-pointers.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Rust Book — Ch.15 智慧指標</div>
+        <div class="r-desc">Box、Deref、Drop、Rc、RefCell 完整說明</div>
+      </a>
+      <a href="https://rustlings.cool/" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">Rustlings — smart_pointers</div>
+        <div class="r-desc">動手修 Box、Rc、Arc 練習題，即時驗收</div>
+      </a>
+      <a href="https://doc.rust-lang.org/std/cell/index.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">std::cell — RefCell / Cell</div>
+        <div class="r-desc">標準函式庫中內部可變性工具的完整說明</div>
+      </a>
+      <a href="https://doc.rust-lang.org/nomicon/send-and-sync.html" target="_blank" rel="noopener">
+        <div class="r-kind">Deep Dive</div>
+        <div class="r-title">Nomicon — Send &amp; Sync</div>
+        <div class="r-desc">了解 Arc 為何執行緒安全而 Rc 不是的底層原因</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-10.html"><span class="dir">← 上一天</span><span class="pg-title">Day 10 · 生命週期</span></a>
+      <a class="next" href="day-12.html"><span class="dir">下一天 →</span><span class="pg-title">Day 12 · 模組、crate 與專案結構</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 11 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

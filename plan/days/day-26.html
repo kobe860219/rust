@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 26 · 整合測試 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-26">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 4 · 收尾</span>
+      <span class="sep">/</span>
+      <b>Day 26</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-25.html">← Day 25</a>
+      <a href="day-27.html">Day 27 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 26 / 30</span>
+      <span class="week-pill">Week 4 · 業界水準</span>
+    </div>
+    <h1 class="day-title reveal">整合測試</h1>
+    <p class="lede reveal">啟動真實 axum app 做端到端測試——用 <b>oneshot</b> 或 <b>reqwest</b> 打真實路由，搭配 in-memory SQLite 確保每個測試完全隔離、可重複執行。</p>
+    <div class="chips reveal">
+      <span class="chip star">⏱ 1.5–2 hr</span>
+      <span class="chip">integration</span>
+      <span class="chip">oneshot</span>
+      <span class="chip">test DB</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>tower::ServiceExt::oneshot</code> 或 <code>reqwest</code> 起真實 server 打 axum 路由做整合測試。</li>
+      <li>建立測試用 DB（SQLite <code>:memory:</code> pool 或 <code>#[sqlx::test]</code>），跑 migration 並植入種子資料。</li>
+      <li>撰寫端到端 API 測試：建商品 → 下單 → 驗證庫存扣減 → 查詢，assert status code 與 JSON body。</li>
+      <li>確保測試隔離：每個測試使用獨立 DB 或交易，重用測試組裝函式（test fixture helper）。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>FastAPI / Flask TestClient</code><small>直接呼叫 ASGI app，不起 server</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>tower::ServiceExt::oneshot</code><small>直接呼叫 axum Router，不起 TCP</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>override dependency（FastAPI）</code><small>把 DB session 換成測試版本</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>注入測試 State / DB pool</code><small>直接傳 in-memory pool 給 Router</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>pytest fixture（DB、session）</code><small>裝飾器管理生命週期</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>#[sqlx::test] / :memory: pool</code><small>自動建 DB、跑 migration、獨立隔離</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>用 oneshot 啟動 app 測試</h3>
+      <p>axum 的 <code>Router</code> 實作了 tower 的 <code>Service</code> trait。<code>ServiceExt::oneshot</code> 讓你直接傳入一個 <code>Request</code>、拿回 <code>Response</code>，完全不需要 TCP socket——速度快且零 port 衝突。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">tests/api_test.rs</span></div>
+<pre><span class="k">use</span> <span class="t">axum</span>::{
+    body::Body,
+    http::{Request, StatusCode},
+};
+<span class="k">use</span> <span class="t">tower::ServiceExt</span>;   <span class="c">// .oneshot()</span>
+<span class="k">use</span> <span class="t">http_body_util::BodyExt</span>;
+
+<span class="k">async fn</span> <span class="m">build_app</span>(pool: <span class="t">SqlitePool</span>) -> <span class="t">Router</span> {
+    <span class="c">// 把測試 pool 注入 State，回傳 Router</span>
+    app::create_router(pool)
+}
+
+<span class="n">#[tokio::test]</span>
+<span class="k">async fn</span> <span class="m">health_returns_200</span>() {
+    <span class="k">let</span> pool = <span class="m">setup_db</span>().<span class="k">await</span>;
+    <span class="k">let</span> app  = <span class="m">build_app</span>(pool).<span class="k">await</span>;
+
+    <span class="k">let</span> req = <span class="t">Request</span>::builder()
+        .uri(<span class="s">"/health"</span>)
+        .<span class="m">body</span>(<span class="t">Body</span>::empty())
+        .<span class="m">unwrap</span>();
+
+    <span class="k">let</span> res = app.<span class="m">oneshot</span>(req).<span class="k">await</span>.<span class="m">unwrap</span>();
+    <span class="m">assert_eq!</span>(res.status(), <span class="t">StatusCode</span>::OK);
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 也可以起真實 server</div>
+        <p>若要測試 middleware 或 HTTP/2，可用 <code>tokio::net::TcpListener::bind("0.0.0.0:0")</code> 取得隨機 port，再用 <code>reqwest</code> 打。oneshot 適合大多數路由邏輯測試，速度更快。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>測試用 DB：in-memory SQLite 與 #[sqlx::test]</h3>
+      <p>SQLite 支援 <code>:memory:</code> 模式，每次建立的 pool 都是全新的空白 DB，天然隔離。<code>#[sqlx::test]</code> 則更進一步：自動建立獨立測試 DB、套用 migration，函式結束後自動清理。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">手動 :memory:</span></div>
+<pre><span class="k">async fn</span> <span class="m">setup_db</span>() -> <span class="t">SqlitePool</span> {
+    <span class="k">let</span> pool = <span class="t">SqlitePool</span>::<span class="m">connect</span>(
+        <span class="s">"sqlite::memory:"</span>
+    ).<span class="k">await</span>.<span class="m">unwrap</span>();
+    <span class="m">sqlx::migrate!</span>(<span class="s">"./migrations"</span>)
+        .<span class="m">run</span>(&amp;pool).<span class="k">await</span>.<span class="m">unwrap</span>();
+    pool
+}</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">#[sqlx::test]</span></div>
+<pre><span class="c">// sqlx 自動注入已跑 migration 的 pool</span>
+<span class="n">#[sqlx::test(migrations = "./migrations")]</span>
+<span class="k">async fn</span> <span class="m">test_create_product</span>(
+    pool: <span class="t">SqlitePool</span>
+) {
+    <span class="k">let</span> app = <span class="m">build_app</span>(pool).<span class="k">await</span>;
+    <span class="c">// 直接使用，已隔離</span>
+}</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>端到端：建商品 → 下單 → 驗庫存 → 查詢</h3>
+      <p>一個完整的業務流程測試能驗證各層元件的協作——序列化、路由、Service 邏輯、DB 讀寫。<code>serde_json::json!</code> 方便建立 request body，<code>axum::body::to_bytes</code> 解讀 response body。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">tests/order_flow.rs</span></div>
+<pre><span class="n">#[sqlx::test(migrations = "./migrations")]</span>
+<span class="k">async fn</span> <span class="m">order_flow_deducts_stock</span>(pool: <span class="t">SqlitePool</span>) {
+    <span class="k">let</span> app = <span class="m">build_app</span>(pool).<span class="k">await</span>;
+
+    <span class="c">// 1. 建商品（庫存 10）</span>
+    <span class="k">let</span> body = <span class="m">json!</span>({<span class="s">"name"</span>: <span class="s">"Widget"</span>, <span class="s">"stock"</span>: 10});
+    <span class="k">let</span> res = <span class="m">post</span>(&amp;app, <span class="s">"/products"</span>, &amp;body).<span class="k">await</span>;
+    <span class="m">assert_eq!</span>(res.status(), <span class="t">StatusCode</span>::CREATED);
+    <span class="k">let</span> product: <span class="t">ProductResp</span> = <span class="m">json_body</span>(res).<span class="k">await</span>;
+
+    <span class="c">// 2. 下訂單（數量 3）</span>
+    <span class="k">let</span> body = <span class="m">json!</span>({<span class="s">"product_id"</span>: product.id, <span class="s">"qty"</span>: 3});
+    <span class="k">let</span> res = <span class="m">post</span>(&amp;app, <span class="s">"/orders"</span>, &amp;body).<span class="k">await</span>;
+    <span class="m">assert_eq!</span>(res.status(), <span class="t">StatusCode</span>::CREATED);
+
+    <span class="c">// 3. 查詢庫存應剩 7</span>
+    <span class="k">let</span> res = <span class="m">get</span>(&amp;app, &amp;<span class="m">format!</span>(<span class="s">"/products/{}"</span>, product.id)).<span class="k">await</span>;
+    <span class="k">let</span> updated: <span class="t">ProductResp</span> = <span class="m">json_body</span>(res).<span class="k">await</span>;
+    <span class="m">assert_eq!</span>(updated.stock, 7);
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>測試隔離與組裝函式</h3>
+      <p><code>#[sqlx::test]</code> 每次呼叫都給一個全新的 DB，天然隔離。手動 <code>:memory:</code> 方案則在同一 pool 裡用交易包裹測試、測完 rollback。抽出共用的 helper 函式（<code>post</code>、<code>get</code>、<code>json_body</code>）可大幅縮短每個測試的程式碼。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">tests/helpers.rs</span></div>
+<pre><span class="k">pub async fn</span> <span class="m">post</span>(
+    app: &amp;<span class="t">Router</span>,
+    uri: &amp;<span class="k">str</span>,
+    body: &amp;<span class="t">serde_json::Value</span>,
+) -> <span class="t">Response</span> {
+    <span class="k">let</span> req = <span class="t">Request</span>::builder()
+        .method(<span class="s">"POST"</span>)
+        .uri(uri)
+        .header(<span class="s">"content-type"</span>, <span class="s">"application/json"</span>)
+        .<span class="m">body</span>(<span class="t">Body</span>::<span class="m">from</span>(body.<span class="m">to_string</span>()))
+        .<span class="m">unwrap</span>();
+    app.<span class="m">clone</span>().<span class="m">oneshot</span>(req).<span class="k">await</span>.<span class="m">unwrap</span>()
+}
+
+<span class="k">pub async fn</span> <span class="m">json_body</span>&lt;<span class="t">T</span>: <span class="t">DeserializeOwned</span>&gt;(res: <span class="t">Response</span>) -> <span class="t">T</span> {
+    <span class="k">let</span> bytes = res.<span class="m">into_body</span>()
+        .<span class="m">collect</span>().<span class="k">await</span>.<span class="m">unwrap</span>()
+        .<span class="m">to_bytes</span>();
+    <span class="m">serde_json::from_slice</span>(&amp;bytes).<span class="m">unwrap</span>()
+}</pre>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>Python 的 <b>TestClient</b> 與 Rust 的 <b>oneshot</b> 本質相同——都是繞過 TCP、直接呼叫 handler。差別在於 Rust 的靜態型別讓你在測試裡也能享受完整的型別安全：反序列化失敗就是編譯錯誤，而非執行期 KeyError。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>在 <code>tests/</code> 目錄建立 <code>api_test.rs</code>，撰寫 <code>setup_db()</code> helper 用 <code>sqlite::memory:</code> + <code>sqlx::migrate!</code> 初始化測試 DB，並把 pool 注入 <code>create_router()</code>。</li>
+        <li>用 <code>#[sqlx::test]</code>（或手動 <code>setup_db()</code>）寫「建商品 → 下訂單 → 查詢庫存」的完整端到端流程測試，assert HTTP 狀態碼與 JSON 欄位。</li>
+        <li>新增一個測試：呼叫需要 Bearer token 的端點但不帶 token，斷言回應為 <code>401 Unauthorized</code>。</li>
+        <li>確認測試彼此獨立：同時跑兩個測試，確保互不干擾（各自持有不同 pool）。</li>
+        <li>抽出 <code>post</code>、<code>get</code>、<code>json_body</code> helper 到 <code>tests/helpers.rs</code>，重構既有測試引用它。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>#[sqlx::test]</code> 需在 <code>Cargo.toml</code> 的 <code>[dev-dependencies]</code> 加上 <code>sqlx = { features = ["runtime-tokio", "sqlite", "macros"] }</code>，並確認 <code>DATABASE_URL</code> 環境變數指向有效路徑（用於 macro 編譯期展開）。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d26c1"><span class="c-text">能用 <code>oneshot</code> 對 axum Router 發 HTTP 請求並取得 Response</span></li>
+      <li class="check"><input type="checkbox" data-check="d26c2"><span class="c-text">建立了 SQLite in-memory 測試 DB 並套用 migration</span></li>
+      <li class="check"><input type="checkbox" data-check="d26c3"><span class="c-text">完成建商品 → 下訂單 → 驗庫存的端到端測試，斷言 status 與 body</span></li>
+      <li class="check"><input type="checkbox" data-check="d26c4"><span class="c-text">測試未帶 token 時路由正確回傳 401</span></li>
+      <li class="check"><input type="checkbox" data-check="d26c5"><span class="c-text">確認多個測試並行執行時彼此隔離、不互相干擾</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://github.com/tokio-rs/axum/blob/main/examples/testing/src/main.rs" target="_blank" rel="noopener">
+        <div class="r-kind">Example</div>
+        <div class="r-title">axum testing example</div>
+        <div class="r-desc">官方示範如何用 oneshot 測試 axum handler</div>
+      </a>
+      <a href="https://docs.rs/tower/latest/tower/trait.ServiceExt.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">tower::ServiceExt</div>
+        <div class="r-desc">oneshot、call、ready 等擴充方法完整參考</div>
+      </a>
+      <a href="https://docs.rs/sqlx/latest/sqlx/attr.test.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">#[sqlx::test]</div>
+        <div class="r-desc">自動建立、遷移、隔離測試 DB 的屬性巨集</div>
+      </a>
+      <a href="https://docs.rs/axum/latest/axum/body/struct.Body.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">axum::body::Body</div>
+        <div class="r-desc">測試中組裝與讀取 HTTP body 的 API</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-25.html"><span class="dir">← 上一天</span><span class="pg-title">Day 25 · 單元測試（service 層）</span></a>
+      <a class="next" href="day-27.html"><span class="dir">下一天 →</span><span class="pg-title">Day 27 · 容器化</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 26 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

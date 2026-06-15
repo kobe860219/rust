@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Python → Rust · 30 天學習計畫 · 總覽</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <b>30 天計畫</b>
+      <span class="sep">/</span>
+      <span>總覽</span>
+    </div>
+    <div class="pager-mini">
+      <a href="rust-30-day-plan.html">路線圖總覽 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span>~/career $</span>
+      <b>python</b><span class="arrow">--migrate-to--&gt;</span><b style="color:var(--violet)">rust</b>
+      <span style="color:var(--faint)">--days 30</span>
+    </div>
+    <h1 class="reveal"><span class="py">Python</span> → <span class="rs">Rust</span><br>30 天學習計畫</h1>
+    <p class="lede reveal">每天一頁、一個明確主題。點進任一天就有<b>目標、Python→Rust 對照、程式範例、動手練習、自我檢核</b>。重點不是學寫程式，而是把既有心智模型<b>翻譯到 Rust 的世界觀</b>：所有權取代 GC、<code>Result</code> 取代例外、trait 與迭代器、零成本抽象。</p>
+    <div class="chips reveal">
+      <span class="chip">每日 <b>1.5–2 hr</b></span>
+      <span class="chip">Rust <b>1.85+</b>（2024 edition）</span>
+      <span class="chip">IDE <b>RustRover / VS Code</b></span>
+      <span class="chip">產出 <b>業界級 API</b></span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="progress reveal">
+      <span class="count"><b id="done-count">0</b> / 30 天</span>
+      <div class="bar"><div class="fill" id="progress-fill"></div></div>
+      <button class="reset" id="reset-btn" type="button">重設</button>
+    </div>
+
+    <!-- WEEK 1 -->
+    <div class="week-group reveal">
+      <div class="wg-head">
+        <span class="wg-no">01</span>
+        <h3>語言核心 · 建立 Rust 直覺</h3>
+        <span class="wg-days">Day 1–7</span>
+      </div>
+      <div class="daygrid">
+        <div class="daycard"><input type="checkbox" data-day="1"><div class="dc-body"><div class="dc-top"><span class="dc-num">D01</span><span class="dc-title"><a href="days/day-01.html">環境與第一支程式</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="2"><div class="dc-body"><div class="dc-top"><span class="dc-num">D02</span><span class="dc-title"><a href="days/day-02.html">型別、變數與流程控制</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="3"><div class="dc-body"><div class="dc-top"><span class="dc-num">D03</span><span class="dc-title"><a href="days/day-03.html">所有權</a></span> <span class="dc-star">★</span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="4"><div class="dc-body"><div class="dc-top"><span class="dc-num">D04</span><span class="dc-title"><a href="days/day-04.html">借用與切片</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="5"><div class="dc-body"><div class="dc-top"><span class="dc-num">D05</span><span class="dc-title"><a href="days/day-05.html">struct、enum 與模式比對</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="6"><div class="dc-body"><div class="dc-top"><span class="dc-num">D06</span><span class="dc-title"><a href="days/day-06.html">集合與字串</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="7"><div class="dc-body"><div class="dc-top"><span class="dc-num">D07</span><span class="dc-title"><a href="days/day-07.html">錯誤處理：Result 與 ?</a></span> <span class="dc-star">★</span></div></div></div>
+      </div>
+    </div>
+
+    <!-- WEEK 2 -->
+    <div class="week-group reveal">
+      <div class="wg-head">
+        <span class="wg-no">02</span>
+        <h3>進階特性 · 工程習慣</h3>
+        <span class="wg-days">Day 8–14</span>
+      </div>
+      <div class="daygrid">
+        <div class="daycard"><input type="checkbox" data-day="8"><div class="dc-body"><div class="dc-top"><span class="dc-num">D08</span><span class="dc-title"><a href="days/day-08.html">trait 與泛型</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="9"><div class="dc-body"><div class="dc-top"><span class="dc-num">D09</span><span class="dc-title"><a href="days/day-09.html">迭代器與閉包</a></span> <span class="dc-star">★</span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="10"><div class="dc-body"><div class="dc-top"><span class="dc-num">D10</span><span class="dc-title"><a href="days/day-10.html">生命週期</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="11"><div class="dc-body"><div class="dc-top"><span class="dc-num">D11</span><span class="dc-title"><a href="days/day-11.html">智慧指標與內部可變性</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="12"><div class="dc-body"><div class="dc-top"><span class="dc-num">D12</span><span class="dc-title"><a href="days/day-12.html">模組、crate 與專案結構</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="13"><div class="dc-body"><div class="dc-top"><span class="dc-num">D13</span><span class="dc-title"><a href="days/day-13.html">測試</a></span> <span class="dc-star">★</span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="14"><div class="dc-body"><div class="dc-top"><span class="dc-num">D14</span><span class="dc-title"><a href="days/day-14.html">整合複習</a></span></div></div></div>
+      </div>
+    </div>
+
+    <!-- WEEK 3 -->
+    <div class="week-group reveal">
+      <div class="wg-head">
+        <span class="wg-no">03</span>
+        <h3>Web 後端（axum + sqlx）· 你的主場</h3>
+        <span class="wg-days">Day 15–21</span>
+      </div>
+      <div class="daygrid">
+        <div class="daycard"><input type="checkbox" data-day="15"><div class="dc-body"><div class="dc-top"><span class="dc-num">D15</span><span class="dc-title"><a href="days/day-15.html">async 與 tokio</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="16"><div class="dc-body"><div class="dc-top"><span class="dc-num">D16</span><span class="dc-title"><a href="days/day-16.html">axum 基礎</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="17"><div class="dc-body"><div class="dc-top"><span class="dc-num">D17</span><span class="dc-title"><a href="days/day-17.html">路由與輸入處理</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="18"><div class="dc-body"><div class="dc-top"><span class="dc-num">D18</span><span class="dc-title"><a href="days/day-18.html">資料庫（一）· sqlx</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="19"><div class="dc-body"><div class="dc-top"><span class="dc-num">D19</span><span class="dc-title"><a href="days/day-19.html">資料庫（二）· 交易與查詢</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="20"><div class="dc-body"><div class="dc-top"><span class="dc-num">D20</span><span class="dc-title"><a href="days/day-20.html">分層與基礎建設</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="21"><div class="dc-body"><div class="dc-top"><span class="dc-num">D21</span><span class="dc-title"><a href="days/day-21.html">專案核心 endpoints</a></span></div></div></div>
+      </div>
+    </div>
+
+    <!-- WEEK 4 -->
+    <div class="week-group reveal">
+      <div class="wg-head">
+        <span class="wg-no">04</span>
+        <h3>做成業界水準 · 收尾</h3>
+        <span class="wg-days">Day 22–30</span>
+      </div>
+      <div class="daygrid">
+        <div class="daycard"><input type="checkbox" data-day="22"><div class="dc-body"><div class="dc-top"><span class="dc-num">D22</span><span class="dc-title"><a href="days/day-22.html">驗證與一致的回應</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="23"><div class="dc-body"><div class="dc-top"><span class="dc-num">D23</span><span class="dc-title"><a href="days/day-23.html">認證與授權</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="24"><div class="dc-body"><div class="dc-top"><span class="dc-num">D24</span><span class="dc-title"><a href="days/day-24.html">設定與可觀測性</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="25"><div class="dc-body"><div class="dc-top"><span class="dc-num">D25</span><span class="dc-title"><a href="days/day-25.html">單元測試（service 層）</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="26"><div class="dc-body"><div class="dc-top"><span class="dc-num">D26</span><span class="dc-title"><a href="days/day-26.html">整合測試</a></span> <span class="dc-star">★</span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="27"><div class="dc-body"><div class="dc-top"><span class="dc-num">D27</span><span class="dc-title"><a href="days/day-27.html">容器化</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="28"><div class="dc-body"><div class="dc-top"><span class="dc-num">D28</span><span class="dc-title"><a href="days/day-28.html">CI 流水線</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="29"><div class="dc-body"><div class="dc-top"><span class="dc-num">D29</span><span class="dc-title"><a href="days/day-29.html">文件與打磨</a></span></div></div></div>
+        <div class="daycard"><input type="checkbox" data-day="30"><div class="dc-body"><div class="dc-top"><span class="dc-num">D30</span><span class="dc-title"><a href="days/day-30.html">自我 code review 與收尾</a></span> <span class="dc-star">★</span></div></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ build succeeded</span> · 30 days → portfolio-ready · <a href="rust-30-day-plan.html">看完整路線圖</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="assets/app.js"></script>
+</body>
+</html>

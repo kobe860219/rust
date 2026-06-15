@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 30 · 自我 code review 與收尾 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-30">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 4 · 收尾</span>
+      <span class="sep">/</span>
+      <b>Day 30</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-29.html">← Day 29</a>
+      <a href="../index.html">✓ 完成</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 30 / 30</span>
+      <span class="week-pill">Week 4 · 業界水準</span>
+    </div>
+    <h1 class="day-title reveal">自我 code review 與收尾</h1>
+    <p class="lede reveal">對照 <b>Rust API Guidelines</b> 與 clippy 做最後重構，把 30 天走過的路寫成回顧，再替自己畫一條繼續往前的路線圖。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip star">code review</span>
+      <span class="chip">retro</span>
+      <span class="chip">next steps</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>依 Rust 慣用法 checklist 對 capstone 進行<b>自我 code review</b>，找出並修掉至少三項。</li>
+      <li>做最後一輪重構：clippy 全綠、命名一致、移除殘留 <code>unwrap()</code> 與 dead code。</li>
+      <li>寫一份約 200 字的<b>專案回顧（retro）</b>，記錄學到什麼、卡在哪、心智轉換的收穫。</li>
+      <li>規劃三個<b>進階主題</b>與一個可執行的小目標，讓學習不中斷。</li>
+      <li>把專案 <code>push</code> 到 GitHub，整理成可放進履歷的 portfolio 項目。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">今天的定位</h2>
+    <div class="note reveal">
+      <div class="n">ⓘ 收尾與展望</div>
+      <p>今天不引入新語法。這一天的任務是<b>整合</b>——把前 29 天學到的所有 Rust 慣用法，最後一次對著自己的程式碼審視，然後抬頭看前方的路。30 天只是入場券，真正的 Rust 之路從明天繼續。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>Rust review checklist</h3>
+      <p>對著 capstone 的每一個模組，逐條問自己：</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">checklist</span></div>
+<pre><span class="c"># 錯誤處理</span>
+<span class="k">□</span> error 用 Result&lt;T, E&gt; + ? 傳播，型別清楚（AppError 而非 Box&lt;dyn Error&gt;）
+<span class="k">□</span> 無不必要的 .unwrap() 或 .expect()（測試例外）
+
+<span class="c"># 所有權與借用</span>
+<span class="k">□</span> 無不必要的 .clone()——能借用就借用
+<span class="k">□</span> 函式參數能用 &amp;str 就不用 String；能用 &amp;[T] 就不用 Vec&lt;T&gt;
+
+<span class="c"># 慣用法</span>
+<span class="k">□</span> 用 iterator（.map() / .filter() / .fold()）取代手動 for 迴圈累積
+<span class="k">□</span> trait 抽象恰當——不過度設計，也不重複邏輯
+<span class="k">□</span> 無不必要的 unsafe 區塊
+
+<span class="c"># async</span>
+<span class="k">□</span> async fn 內無阻塞操作（std::thread::sleep / 同步 IO）
+<span class="k">□</span> 長時間 CPU 工作用 tokio::task::spawn_blocking 隔離
+
+<span class="c"># 品質</span>
+<span class="k">□</span> 命名符合 Rust API Guidelines
+<span class="k">□</span> cargo clippy --all-targets 全綠（零 warning）
+<span class="k">□</span> 測試涵蓋關鍵邏輯（handler / service 層各至少一個整合測試）
+<span class="k">□</span> 無秘密（API key / 密碼）入庫，用 .env + dotenv</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>最後重構：小步 commit</h3>
+      <p>依 checklist 找到問題後，<b>每修一類就 commit 一次</b>，訊息清楚說明改了什麼、為什麼——這個習慣本身就是在展示工程素養。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre><span class="c"># 典型的最後清理 commit 序列</span>
+git commit -m <span class="s">"refactor: replace unwrap with ? propagation in user handler"</span>
+git commit -m <span class="s">"refactor: use &amp;str params instead of String in service layer"</span>
+git commit -m <span class="s">"style: cargo fmt + clippy --all-targets clean"</span>
+git commit -m <span class="s">"docs: add rustdoc examples for pub API functions"</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ clippy 是你最後的 reviewer</div>
+        <p>在 push 前跑一次 <code>cargo clippy --all-targets -- -D warnings</code>。若 CI 也設了同樣的 flag，本機先過才不會讓 pipeline 爆。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>retro：寫下這 30 天</h3>
+      <p>回顧不需要長篇大論，但要<b>誠實</b>。建議用三個提示寫約 200 字：</p>
+      <ul>
+        <li><b>學到什麼</b>——所有權模型、型別系統、trait 設計、async 生態……哪些真的內化了？</li>
+        <li><b>卡在哪</b>——借用檢查器讓你花最多時間的是哪一塊？lifetime 還是 async 的 Send 界？</li>
+        <li><b>Python → Rust 心智轉換的收穫</b>——三個具體的轉換點值得記下：<b>所有權</b>讓你開始思考資料的生命週期；<b>錯誤型別</b>讓你在函式簽名就說清楚會壞的路徑；<b>zero-cost abstraction</b> 讓你知道抽象不必然有執行期代價。</li>
+      </ul>
+      <p>把 retro 寫進 README 的 「30 天心得」段落，或存成 <code>NOTES.md</code>——面試時你會感謝這份記錄。</p>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>下一步：進階路線圖</h3>
+      <p>30 天打好了基礎，以下是常見的進階路線，挑一條開始：</p>
+      <ul>
+        <li><b>進階 trait 與泛型</b>——<code>GAT</code>（generic associated types）、<code>impl Trait</code> vs <code>dyn Trait</code> 的取捨、blanket impl。</li>
+        <li><b>async 生態深入</b>——<code>tokio::select!</code>、<code>Stream</code>、背壓（backpressure）、<code>tower</code> middleware 層。</li>
+        <li><b>效能 profiling</b>——<code>criterion</code> 基準測試、<code>flamegraph</code>、<code>perf</code>；先量測，再最佳化。</li>
+        <li><b>unsafe / FFI</b>——理解 unsafe 的邊界、與 C 函式庫互動、<code>bindgen</code>。</li>
+        <li><b>嵌入式或 WASM</b>——<code>no_std</code> 環境、<code>wasm-bindgen</code>、在瀏覽器跑 Rust。</li>
+      </ul>
+      <p><b>別過早最佳化</b>：先讓功能正確、測試會過，再談 profiling。</p>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 30 天結語</h3>
+      <p><b>能跑、測試會過、結構乾淨、clippy 全綠、無多餘 clone</b>——這五件事比任何花俏的抽象都更有說服力。當你能把這份 capstone 放上 GitHub 並自信說明每個設計決策，你就不只是「會寫 Rust 的 Python 工程師」，而是理解系統約束、能用型別系統表達意圖的工程師。下一步再談進階主題，你已經準備好了。</p>
+    </div>
+
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>對照 Concept 01 的 checklist，找出並修掉<b>至少三項</b>（例如：移除不必要 <code>.clone()</code>、把 <code>.unwrap()</code> 改成 <code>?</code>、把手動迴圈改成 iterator）。</li>
+        <li>跑 <code>cargo clippy --all-targets -- -D warnings</code>，確認零警告後再 commit。</li>
+        <li>寫一份約 200 字的回顧（放進 README 或 <code>NOTES.md</code>）：學到什麼、卡在哪、Python → Rust 最大的心智轉換。</li>
+        <li>列出未來 3 個想深入的進階主題，以及<b>一個具體的小目標</b>（例如：「兩週內用 criterion 替一個 handler 加 benchmark」）。</li>
+        <li>把整個專案 push 到 GitHub，確認 README 讓陌生人能在 5 分鐘內跑起來，作為 portfolio 對外公開。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>push 前確認 <code>.gitignore</code> 包含 <code>.env</code>、<code>target/</code>；用 <code>git log --oneline</code> 確認 commit 訊息清楚、無多餘的 WIP commit（可用 <code>git rebase -i</code> 整理）。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d30c1"><span class="c-text">依 checklist 修掉至少三項慣用法問題</span></li>
+      <li class="check"><input type="checkbox" data-check="d30c2"><span class="c-text"><code>cargo clippy --all-targets -- -D warnings</code> 零警告，已 commit</span></li>
+      <li class="check"><input type="checkbox" data-check="d30c3"><span class="c-text">寫完約 200 字的 retro，記錄學到什麼與心智轉換收穫</span></li>
+      <li class="check"><input type="checkbox" data-check="d30c4"><span class="c-text">列出 3 個進階主題與一個具體小目標</span></li>
+      <li class="check"><input type="checkbox" data-check="d30c5"><span class="c-text">專案已 push 到 GitHub，README 完整，可作為 portfolio 公開</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://rust-lang.github.io/api-guidelines/" target="_blank" rel="noopener">
+        <div class="r-kind">Guide</div>
+        <div class="r-title">Rust API Guidelines</div>
+        <div class="r-desc">命名、文件、型別設計、錯誤處理的官方慣用法完整指南</div>
+      </a>
+      <a href="https://www.lurklurk.org/effective-rust/" target="_blank" rel="noopener">
+        <div class="r-kind">Book</div>
+        <div class="r-title">Effective Rust</div>
+        <div class="r-desc">35 個寫出地道 Rust 的具體建議，進階必讀</div>
+      </a>
+      <a href="https://rust-lang.github.io/rust-clippy/master/" target="_blank" rel="noopener">
+        <div class="r-kind">Reference</div>
+        <div class="r-title">Clippy Lint 列表</div>
+        <div class="r-desc">所有 clippy lint 的說明與範例，理解每條警告背後的原因</div>
+      </a>
+      <a href="https://this-week-in-rust.org/" target="_blank" rel="noopener">
+        <div class="r-kind">Newsletter</div>
+        <div class="r-title">This Week in Rust</div>
+        <div class="r-desc">每週 Rust 社群動態、新 crate、精選文章，持續跟進生態</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-29.html"><span class="dir">← 上一天</span><span class="pg-title">Day 29 · 文件與打磨</span></a>
+      <a class="next" href="../index.html"><span class="dir">🎉 30 天完成！</span><span class="pg-title">回到總覽看成果</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 30 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

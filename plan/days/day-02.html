@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 02 · 型別、變數與流程控制 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-02">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 1 · 語言核心</span>
+      <span class="sep">/</span>
+      <b>Day 02</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-01.html">← Day 01</a>
+      <a href="day-03.html">Day 03 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 02 / 30</span>
+      <span class="week-pill">Week 1 · 建立 Rust 直覺</span>
+    </div>
+    <h1 class="day-title reveal">型別、變數與流程控制</h1>
+    <p class="lede reveal">Rust 變數預設<b>不可變</b>；幾乎一切都是<b>表達式</b>——這兩件事顛覆 Python 直覺，卻讓編譯器能在你之前抓住大量錯誤。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">let/mut</span>
+      <span class="chip">shadowing</span>
+      <span class="chip">expressions</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>分清 <code>let</code>（不可變預設）與 <code>let mut</code>（可變），並說明為何 Rust 這樣設計。</li>
+      <li>使用基本型別：<code>i32</code> / <code>u32</code> / <code>i64</code> / <code>f64</code> / <code>bool</code> / <code>char</code> / <code>&amp;str</code> / <code>String</code>，並加上型別標註。</li>
+      <li>理解型別推斷（不一定要寫型別）與 <code>shadowing</code>（用 <code>let</code> 重新綁定同名變數，甚至換型別）。</li>
+      <li>寫出 <code>if</code> / <code>loop</code> / <code>while</code> / <code>for</code> 並知道它們都是<b>表達式</b>，可以回傳值。</li>
+      <li>寫出函式 <code>fn add(a: i32, b: i32) -&gt; i32</code>，理解「最後一行無分號即為回傳值」。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Rust 的變數語意與 Python 差很多——先建立心智對照，讀後面的概念會更順。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>x = 10</code><small>變數預設可變，隨時重新賦值</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>let x = 10;</code><small>預設不可變；要可變得寫 <code>let mut x = 10;</code></small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>x = 10  # 動態型別</code><small>型別是執行期概念，可以隨時換</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>let x = 10;  <span class="c">// 推斷 i32</span></code><small>靜態型別，編譯器推斷或明確標註</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>for x in range(10):</code><small>range 產生整數序列</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>for x in 0..10 { }</code><small>半開區間；<code>0..=9</code> 含端點</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>val = a if c else b</code><small>三元運算式（inline if）</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>let val = if c { a } else { b };</code><small>if 本身是表達式，直接回傳值</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>變數與可變性</h3>
+      <p>Rust 的 <code>let</code> 預設綁定不可變（immutable）。若之後要修改，必須加 <code>mut</code>。<b>編譯器強制執行</b>——這讓你明確表達「這個值之後會改」的意圖，也讓並行程式更安全。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span></div>
+<pre>x = <span class="n">5</span>
+x = <span class="n">10</span>  <span class="c"># 沒問題</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span></div>
+<pre><span class="k">let</span> x = <span class="n">5</span>;
+<span class="c">// x = 10;  ← 編譯錯誤！</span>
+<span class="k">let mut</span> y = <span class="n">5</span>;
+y = <span class="n">10</span>;  <span class="c">// OK，有 mut</span></pre>
+        </div>
+      </div>
+      <p><b>Shadowing</b>：可以用 <code>let</code> 重新宣告同名變數（注意不是賦值），甚至換型別——這和 <code>mut</code> 不同，它是建立全新的綁定。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">let</span> x = <span class="n">5</span>;
+<span class="k">let</span> x = x * <span class="n">2</span>;     <span class="c">// shadowing：x 現在是 10</span>
+<span class="k">let</span> x = x.to_string();  <span class="c">// 換型別：x 現在是 String</span>
+<span class="c">// 常見用法：把輸入字串 parse 成數字</span>
+<span class="k">let</span> spaces = <span class="s">"   "</span>;
+<span class="k">let</span> spaces = spaces.<span class="m">len</span>();  <span class="c">// &amp;str → usize，同名不同型別</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>基本型別</h3>
+      <p>Rust 是靜態強型別，但編譯器多數情況能<b>推斷</b>型別，不必每次都寫。需要明確時加 <code>: 型別</code>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span></div>
+<pre><span class="c">// 整數：有號 i8/i16/i32/i64/i128/isize</span>
+<span class="c">//       無號 u8/u16/u32/u64/u128/usize</span>
+<span class="k">let</span> n: <span class="t">i32</span> = <span class="n">42</span>;
+<span class="k">let</span> big: <span class="t">i64</span> = <span class="n">1_000_000</span>;  <span class="c">// 底線分隔增可讀性</span>
+
+<span class="c">// 浮點</span>
+<span class="k">let</span> pi: <span class="t">f64</span> = <span class="n">3.14159</span>;
+
+<span class="c">// 布林</span>
+<span class="k">let</span> ok: <span class="t">bool</span> = <span class="k">true</span>;
+
+<span class="c">// char：Unicode 純量值（4 bytes），單引號</span>
+<span class="k">let</span> ch: <span class="t">char</span> = <span class="s">'α'</span>;
+
+<span class="c">// 字串：&amp;str（字串切片，固定）vs String（堆積，可成長）</span>
+<span class="k">let</span> s1: &amp;<span class="t">str</span> = <span class="s">"hello"</span>;
+<span class="k">let</span> s2: <span class="t">String</span> = <span class="t">String</span>::<span class="m">from</span>(<span class="s">"hello"</span>);</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ &amp;str vs String</div>
+        <p><code>&amp;str</code> 是<b>借用的字串切片</b>，通常是編譯期已知的字面值或對 <code>String</code> 的借用；<code>String</code> 是<b>堆積上可成長的字串</b>。Day 4 借用後你會更清楚——今天先記住字面值用 <code>&amp;str</code>，需要動態建構用 <code>String</code>。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>const 與整數溢位</h3>
+      <p><code>const</code> 在編譯期求值，必須標註型別，命名慣例全大寫蛇形。與 <code>let</code> 的差別：可以放在任何作用域，包含全域；值必須是常數表達式。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span></div>
+<pre><span class="k">const</span> MAX_POINTS: <span class="t">u32</span> = <span class="n">100_000</span>;
+<span class="k">const</span> PI: <span class="t">f64</span> = <span class="n">3.14159265358979</span>;</pre>
+      </div>
+      <p><b>整數溢位</b>：debug 模式（<code>cargo run</code> / <code>cargo build</code>）下溢位會 <b>panic</b>；release 模式（<code>cargo build --release</code>）下會 wrapping。若要明確處理，用 <code>wrapping_add</code>、<code>checked_add</code>、<code>saturating_add</code> 等方法。</p>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>流程控制——皆為表達式</h3>
+      <p>Rust 的 <code>if</code>、<code>loop</code>、<code>match</code> 都是<b>表達式</b>，可以回傳值並賦給變數。這消除了許多需要暫存變數的樣板程式碼。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">if 表達式</span></div>
+<pre>label = <span class="s">"pass"</span> <span class="k">if</span> score &gt;= <span class="n">60</span> <span class="k">else</span> <span class="s">"fail"</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">if 表達式</span></div>
+<pre><span class="k">let</span> label = <span class="k">if</span> score &gt;= <span class="n">60</span> {
+    <span class="s">"pass"</span>
+} <span class="k">else</span> {
+    <span class="s">"fail"</span>
+};</pre>
+        </div>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">loop / while / for</span></div>
+<pre><span class="c">// loop：無限迴圈，break 可回傳值</span>
+<span class="k">let mut</span> counter = <span class="n">0</span>;
+<span class="k">let</span> result = <span class="k">loop</span> {
+    counter += <span class="n">1</span>;
+    <span class="k">if</span> counter == <span class="n">10</span> {
+        <span class="k">break</span> counter * <span class="n">2</span>;  <span class="c">// 回傳 20</span>
+    }
+};
+
+<span class="c">// while</span>
+<span class="k">let mut</span> n = <span class="n">3</span>;
+<span class="k">while</span> n &gt; <span class="n">0</span> {
+    <span class="m">println!</span>(<span class="s">"{n}"</span>);
+    n -= <span class="n">1</span>;
+}
+
+<span class="c">// for：半開區間 0..5 = 0,1,2,3,4；含端 0..=5</span>
+<span class="k">let mut</span> sum = <span class="n">0</span>;
+<span class="k">for</span> i <span class="k">in</span> <span class="n">0</span>..<span class="n">5</span> {
+    sum += i;
+}
+<span class="m">println!</span>(<span class="s">"sum = {sum}"</span>);  <span class="c">// 10</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">05</span>函式與表達式導向</h3>
+      <p>Rust 函式的<b>最後一行若無分號，即為回傳值</b>——這是「表達式導向」的核心體現。有分號的行是陳述式（statement），沒有分號的最後一行是隱式 <code>return</code>。當然也可以用明確的 <code>return</code> 提早返回。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span></div>
+<pre><span class="k">def</span> <span class="m">add</span>(a: int, b: int) -&gt; int:
+    <span class="k">return</span> a + b
+
+<span class="k">def</span> <span class="m">double</span>(x: int) -&gt; int:
+    <span class="k">return</span> x * <span class="n">2</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span></div>
+<pre><span class="k">fn</span> <span class="m">add</span>(a: <span class="t">i32</span>, b: <span class="t">i32</span>) -&gt; <span class="t">i32</span> {
+    a + b  <span class="c">// 無分號 → 回傳值</span>
+}
+
+<span class="k">fn</span> <span class="m">double</span>(x: <span class="t">i32</span>) -&gt; <span class="t">i32</span> {
+    x * <span class="n">2</span>  <span class="c">// 同上</span>
+}</pre>
+        </div>
+      </div>
+      <div class="note">
+        <div class="n">⚠ 加了分號就是陳述式</div>
+        <p>初學者常見錯誤：在最後一行加分號 <code>a + b;</code>——這讓它成為陳述式（回傳 <code>()</code>），函式型別就不對了。編譯器會給出明確錯誤，告訴你少了什麼。</p>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>不可變預設不是限制，是<b>意圖表達</b>：當你用 <code>let</code>，你在告訴讀者（和編譯器）這個值之後不會變。當你用 <code>let mut</code>，你在說「我知道這個值會改，我是有意識的」。這讓程式碼的邏輯意圖一目瞭然。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>宣告 <code>let mut counter = 0</code>，在 <code>for</code> 迴圈裡累加，印出總和——故意把 <code>mut</code> 拿掉，觀察編譯錯誤訊息。</li>
+        <li>用 shadowing 把 <code>let input = "42"</code> 轉成整數：<code>let input: i32 = input.parse().unwrap();</code>，再對它做數學運算。</li>
+        <li>寫一個 <code>fn square(x: i64) -&gt; i64</code>，最後一行只寫 <code>x * x</code>（無分號），確認能正確回傳。</li>
+        <li>用 <code>loop { break 值 }</code> 寫一個「找第一個大於 100 的 3 的倍數」，把結果賦給 <code>let found</code>。</li>
+        <li>用 <code>for i in 1..=100</code> 搭配 <code>if</code> 表達式，印出 1~100 中每個數是奇數還是偶數（<code>let label = if i % 2 == 0 { "even" } else { "odd" };</code>）。</li>
+        <li>宣告 <code>const GRAVITY: f64 = 9.8</code>，寫一個 <code>fn fall_distance(t: f64) -&gt; f64</code> 回傳自由落體距離，並在 main 中呼叫印出結果。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>parse()</code> 回傳 <code>Result</code>，先用 <code>.unwrap()</code> 強制取值；Day 7 會教你優雅處理錯誤。整數字面值預設推斷為 <code>i32</code>，若需要 <code>i64</code> 請加型別標註或後綴 <code>42i64</code>。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d2c1"><span class="c-text">能說出 <code>let</code> 與 <code>let mut</code> 的差別，以及為何 Rust 預設不可變</span></li>
+      <li class="check"><input type="checkbox" data-check="d2c2"><span class="c-text">能分辨 <code>&amp;str</code> 與 <code>String</code>，並知道何時用哪一個</span></li>
+      <li class="check"><input type="checkbox" data-check="d2c3"><span class="c-text">能用 shadowing 在同名變數上換型別，知道它與 <code>mut</code> 的本質差異</span></li>
+      <li class="check"><input type="checkbox" data-check="d2c4"><span class="c-text">能寫出回傳值的 <code>if</code> 表達式與 <code>loop { break 值 }</code></span></li>
+      <li class="check"><input type="checkbox" data-check="d2c5"><span class="c-text">能寫出含型別標註與隱式回傳（無分號末行）的函式</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://doc.rust-lang.org/book/ch03-00-common-programming-concepts.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Rust Book · Ch 3</div>
+        <div class="r-desc">Common Programming Concepts——變數、型別、函式、控制流全覆蓋</div>
+      </a>
+      <a href="https://doc.rust-lang.org/rust-by-example/variable_bindings.html" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">Rust by Example · 變數綁定</div>
+        <div class="r-desc">可直接在線上執行的範例，快速驗證概念</div>
+      </a>
+      <a href="https://github.com/rust-lang/rustlings" target="_blank" rel="noopener">
+        <div class="r-kind">Practice</div>
+        <div class="r-title">Rustlings</div>
+        <div class="r-desc">做 variables / functions / if / primitive_types 系列練習</div>
+      </a>
+      <div class="res-item">
+        <div class="r-kind">Tip</div>
+        <div class="r-title">整數型別備忘</div>
+        <div class="r-desc">不確定用哪種整數？預設 <code>i32</code>（最快）；索引用 <code>usize</code>；跨平台大數用 <code>i64</code></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-01.html"><span class="dir">← 上一天</span><span class="pg-title">Day 01 · 環境與第一支程式</span></a>
+      <a class="next" href="day-03.html"><span class="dir">下一天 →</span><span class="pg-title">Day 03 · 所有權</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 02 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

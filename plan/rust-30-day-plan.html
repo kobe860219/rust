@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Python → Rust · 30 天上手計畫</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>路線圖</span>
+    </div>
+    <div class="pager-mini">
+      <a href="index.html">每日總覽 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span>~/career $</span>
+      <b>python</b><span class="arrow">--migrate-to--&gt;</span><b style="color:var(--violet)">rust</b>
+      <span style="color:var(--faint)">--days 30</span>
+    </div>
+    <h1 class="reveal"><span class="py">Python</span> → <span class="rs">Rust</span><br>30 天上手計畫</h1>
+    <p class="lede reveal">給已經有後端底子的你。這 30 天的重點<b>不是學寫程式</b>，而是把既有的心智模型（HTTP、DB、async、分層）<b>翻譯到 Rust 的世界觀</b>，並跨過所有權與借用這道門檻——過了之後，編譯器會幫你擋掉一整類 bug。</p>
+    <div class="chips reveal">
+      <span class="chip">每日 <b>1.5–2 hr</b></span>
+      <span class="chip">Rust <b>1.85+</b>（2024 edition）</span>
+      <span class="chip">IDE <b>RustRover / VS Code</b></span>
+      <span class="chip">產出 <b>業界級 API portfolio</b></span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Mental Model · 心智轉換</div>
+    <h2 class="reveal">先翻譯，再學語法</h2>
+    <p class="section-sub reveal">這比任何語法都重要。Rust 是<strong style="color:var(--text)">靜態強型別、編譯式</strong>語言，但它<strong style="color:var(--text)">沒有 GC、沒有例外、沒有 null</strong>——改用所有權、<code>Result</code> 與 <code>Option</code>。先把你已經會的東西對應過去。</p>
+
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">你已經會</span><code>list comprehension / map / filter</code><small>資料轉換與過濾</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">對應到</span><code>iterator 鏈：.iter().map().filter().collect()</code><small>零成本抽象，投報率最高，務必練熟</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">你已經會</span><code>try / except / raise</code><small>例外處理</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">對應到</span><code>Result&lt;T, E&gt; 與 ? 運算子</code><small>錯誤是型別系統的一部分——重大心智轉換</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">你已經會</span><code>變數即參考 · GC 自動回收</code><small>記憶體管理</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">對應到</span><code>所有權 + 借用（& / &amp;mut）</code><small>編譯期管理，無 GC——最大的門檻</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">你已經會</span><code>class 繼承 · None</code><small>OOP 與空值</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">對應到</span><code>struct + trait · Option&lt;T&gt;</code><small>組合 + trait；用 Option 取代 null</small></div>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>在 Python 你靠測試與經驗抓錯；在 Rust，<b>讓編譯器與借用檢查器先幫你抓一整輪</b>。前期會卡在所有權，但跨過去後，空指標、資料競爭、use-after-free 這些 bug 就從你的人生消失了——這就是 Rust 的承諾。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Roadmap · 四週節奏</div>
+    <h2 class="reveal">30 天 build pipeline</h2>
+    <p class="section-sub reveal">每天一個明確主題，時間少就縮小當天範圍、別跳過。第三週開始邊學邊把作品做出來。<strong style="color:var(--text)">勾選框會記住你的進度</strong>（與每日總覽同步）。</p>
+
+    <div class="progress reveal">
+      <span class="count"><b id="done-count">0</b> / 30 天</span>
+      <div class="bar"><div class="fill" id="progress-fill"></div></div>
+      <button class="reset" id="reset-btn" type="button">重設</button>
+    </div>
+
+    <div class="timeline">
+      <div class="week reveal">
+        <div class="node">01</div>
+        <div class="week-head"><h3>語言核心 · 建立 Rust 直覺</h3><span class="week-days">Day 1–7</span></div>
+        <p>把既有概念翻譯到 Rust，跨過所有權與借用這道門檻，最後用 Result 收尾錯誤處理。</p>
+        <div class="days">
+          <label class="day"><input type="checkbox" data-day="1"><div class="day-body"><div class="day-top"><span class="day-num">DAY 01</span><span class="day-title">環境與第一支程式</span></div><p class="day-detail">rustup、cargo（new/run/check/build）、Cargo.toml、crates.io、fmt 與 clippy。</p><div class="day-tags"><span>cargo</span><span>Cargo.toml</span><span>clippy</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="2"><div class="day-body"><div class="day-top"><span class="day-num">DAY 02</span><span class="day-title">型別、變數與流程控制</span></div><p class="day-detail">let 不可變預設、基本型別、shadowing、const、if/loop/while/for（皆表達式）、函式。</p><div class="day-tags"><span>let/mut</span><span>shadowing</span><span>expressions</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="3"><div class="day-body"><div class="day-top"><span class="day-num">DAY 03</span><span class="day-title">所有權 ★</span></div><p class="day-detail">ownership 三規則、move 語意、Copy 型別、Clone、函式所有權轉移、Drop——Python 人最陌生、也最關鍵的一天。</p><div class="day-tags"><span>ownership ★</span><span>move</span><span>Copy</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="4"><div class="day-body"><div class="day-top"><span class="day-num">DAY 04</span><span class="day-title">借用與切片</span></div><p class="day-detail">不可變 &amp;T 與可變 &amp;mut T 借用、借用規則（XOR）、借用檢查器、切片 &amp;[T] 與 &amp;str。</p><div class="day-tags"><span>&amp;/&amp;mut</span><span>borrow rules</span><span>slices</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="5"><div class="day-body"><div class="day-top"><span class="day-num">DAY 05</span><span class="day-title">struct、enum 與模式比對</span></div><p class="day-detail">struct 與 impl、enum（可帶資料）、match 窮盡比對、Option&lt;T&gt; 取代 null、if let、derive。</p><div class="day-tags"><span>struct/enum</span><span>match</span><span>Option</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="6"><div class="day-body"><div class="day-top"><span class="day-num">DAY 06</span><span class="day-title">集合與字串</span></div><p class="day-detail">Vec&lt;T&gt;、HashMap&lt;K,V&gt;、String vs &amp;str（擁有 vs 借用）、常用方法、iterator 初探。</p><div class="day-tags"><span>Vec</span><span>HashMap</span><span>String/&amp;str</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="7"><div class="day-body"><div class="day-top"><span class="day-num">DAY 07</span><span class="day-title">錯誤處理：Result 與 ? ★</span></div><p class="day-detail">Result&lt;T,E&gt;、? 運算子傳播、panic vs 可恢復、unwrap/expect 時機、自訂 error 與 thiserror/anyhow。</p><div class="day-tags"><span>Result ★</span><span>? operator</span><span>Option</span></div></div></label>
+        </div>
+      </div>
+
+      <div class="week reveal">
+        <div class="node">02</div>
+        <div class="week-head"><h3>進階特性 · 工程習慣</h3><span class="week-days">Day 8–14</span></div>
+        <p>補上 trait/泛型、迭代器、生命週期與智慧指標，並養成測試習慣。週末能舒服讀懂大部分 Rust。</p>
+        <div class="days">
+          <label class="day"><input type="checkbox" data-day="8"><div class="day-body"><div class="day-top"><span class="day-num">DAY 08</span><span class="day-title">trait 與泛型</span></div><p class="day-detail">trait（Rust 的介面）、泛型與 trait bound、impl Trait、dyn Trait 動態分派、derive 與標準 trait。</p><div class="day-tags"><span>trait</span><span>generics</span><span>derive</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="9"><div class="day-body"><div class="day-top"><span class="day-num">DAY 09</span><span class="day-title">迭代器與閉包 ★</span></div><p class="day-detail">closures（Fn/FnMut/FnOnce）、Iterator trait、map/filter/fold/collect、lazy adaptor——把 comprehension 全改寫一遍，投報率最高。</p><div class="day-tags"><span>Iterator ★</span><span>closures</span><span>collect</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="10"><div class="day-body"><div class="day-top"><span class="day-num">DAY 10</span><span class="day-title">生命週期</span></div><p class="day-detail">lifetime 概念與標註 'a、struct 持有參考、省略規則、'static——多數時候編譯器會自動推斷。</p><div class="day-tags"><span>lifetimes</span><span>'a</span><span>borrow checker</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="11"><div class="day-body"><div class="day-top"><span class="day-num">DAY 11</span><span class="day-title">智慧指標與內部可變性</span></div><p class="day-detail">Box、Rc、RefCell、Arc + Mutex；堆積配置、共享所有權、內部可變性——所有權樹不夠用時的逃生艙。</p><div class="day-tags"><span>Box</span><span>Rc/Arc</span><span>RefCell</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="12"><div class="day-body"><div class="day-top"><span class="day-num">DAY 12</span><span class="day-title">模組、crate 與專案結構</span></div><p class="day-detail">mod 模組系統、可見性 pub、use、crate/package、Cargo workspace 與 features。</p><div class="day-tags"><span>mod</span><span>crate</span><span>workspace</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="13"><div class="day-body"><div class="day-top"><span class="day-num">DAY 13</span><span class="day-title">測試 ★</span></div><p class="day-detail">#[test] 與 cargo test、assert_eq!、#[cfg(test)]、整合測試 tests/、doc tests——連文件範例都會被測。</p><div class="day-tags"><span>cargo test ★</span><span>integration</span><span>doc tests</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="14"><div class="day-body"><div class="day-top"><span class="day-num">DAY 14</span><span class="day-title">整合複習</span></div><p class="day-detail">寫幾個小 kata，用測試重構第 1–2 週程式碼，跑 clippy/rustfmt，刻意練習讀懂他人 Rust。</p><div class="day-tags"><span>refactor</span><span>clippy</span><span>review</span></div></div></label>
+        </div>
+      </div>
+
+      <div class="week reveal">
+        <div class="node">03</div>
+        <div class="week-head"><h3>Web 後端（axum + sqlx）· 你的主場</h3><span class="week-days">Day 15–21</span></div>
+        <p>進入後端正題。用 tokio + axum + sqlx 打骨架與資料層，<strong style="color:var(--text)">本週開始動手把作品做出來</strong>。</p>
+        <div class="days">
+          <label class="day"><input type="checkbox" data-day="15"><div class="day-body"><div class="day-top"><span class="day-num">DAY 15</span><span class="day-title">async 與 tokio</span></div><p class="day-detail">async fn 與 Future（lazy）、tokio runtime（#[tokio::main]）、.await、spawn/join！——對照 Python asyncio。</p><div class="day-tags"><span>async/await</span><span>Future</span><span>tokio</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="16"><div class="day-body"><div class="day-top"><span class="day-num">DAY 16</span><span class="day-title">axum 基礎</span></div><p class="day-detail">axum Router、handler（async fn 回 impl IntoResponse）、extractors 概念、回 Json、啟動 server、tower middleware。</p><div class="day-tags"><span>axum</span><span>Router</span><span>handler</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="17"><div class="day-body"><div class="day-top"><span class="day-num">DAY 17</span><span class="day-title">路由與輸入處理</span></div><p class="day-detail">extractors（Path/Query/Json/State）、serde 反序列化、validator 驗證、DTO 與 entity 分離。</p><div class="day-tags"><span>extractors</span><span>serde</span><span>DTO</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="18"><div class="day-body"><div class="day-top"><span class="day-num">DAY 18</span><span class="day-title">資料庫（一）· sqlx</span></div><p class="day-detail">sqlx + SQLite、連線池、query_as 與 FromRow、compile-time checked query!、migrations、CRUD。</p><div class="day-tags"><span>sqlx</span><span>pool</span><span>query_as</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="19"><div class="day-body"><div class="day-top"><span class="day-num">DAY 19</span><span class="day-title">資料庫（二）· 交易與查詢</span></div><p class="day-detail">Transaction（begin/commit/自動 rollback）、關聯查詢 JOIN、投影 DTO、分頁、async 查詢。</p><div class="day-tags"><span>transaction</span><span>joins</span><span>async query</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="20"><div class="day-body"><div class="day-top"><span class="day-num">DAY 20</span><span class="day-title">分層與基礎建設</span></div><p class="day-detail">handler→service→repository（用 trait）、axum State + Arc 依賴組裝、tracing 結構化日誌、統一 error→IntoResponse、config。</p><div class="day-tags"><span>layering</span><span>State</span><span>tracing</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="21"><div class="day-body"><div class="day-top"><span class="day-num">DAY 21</span><span class="day-title">專案核心 endpoints</span></div><p class="day-detail">Product / Inventory / Order 三聚合，建立訂單時扣庫存（交易），加上查詢、分頁、過濾。</p><div class="day-tags"><span>REST</span><span>pagination</span><span>filtering</span></div></div></label>
+        </div>
+      </div>
+
+      <div class="week reveal">
+        <div class="node">04</div>
+        <div class="week-head"><h3>做成業界水準 · 收尾</h3><span class="week-days">Day 22–30</span></div>
+        <p>把作品從「能跑」拉到「能放上履歷」：驗證、認證、測試、容器化、CI，最後自我 review。</p>
+        <div class="days">
+          <label class="day"><input type="checkbox" data-day="22"><div class="day-body"><div class="day-top"><span class="day-num">DAY 22</span><span class="day-title">驗證與一致的回應</span></div><p class="day-detail">validator crate、集中 AppError enum（thiserror）、impl IntoResponse 對應 HTTP status、一致的 JSON error 外型。</p><div class="day-tags"><span>validator</span><span>AppError</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="23"><div class="day-body"><div class="day-top"><span class="day-num">DAY 23</span><span class="day-title">認證與授權</span></div><p class="day-detail">jsonwebtoken 簽發與驗證 JWT、自訂 extractor/middleware 帶 claims、角色與權限。</p><div class="day-tags"><span>JWT</span><span>middleware</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="24"><div class="day-body"><div class="day-top"><span class="day-num">DAY 24</span><span class="day-title">設定與可觀測性</span></div><p class="day-detail">環境別設定（dotenvy/config）、secrets 管理、tracing 結構化日誌豐富化、request id、/health。</p><div class="day-tags"><span>config</span><span>secrets</span><span>tracing</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="25"><div class="day-body"><div class="day-top"><span class="day-num">DAY 25</span><span class="day-title">單元測試（service 層）</span></div><p class="day-detail">用 trait 抽象 repository 做 mock（mockall/手寫）、涵蓋邊界與 error 路徑、#[tokio::test]。</p><div class="day-tags"><span>unit test</span><span>mock</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="26"><div class="day-body"><div class="day-top"><span class="day-num">DAY 26</span><span class="day-title">整合測試 ★</span></div><p class="day-detail">用 tower oneshot 或 reqwest 打真實 axum app、搭配測試用資料庫（#[sqlx::test]），做端到端 API 測試。</p><div class="day-tags"><span>integration ★</span><span>oneshot</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="27"><div class="day-body"><div class="day-top"><span class="day-num">DAY 27</span><span class="day-title">容器化</span></div><p class="day-detail">多階段 Dockerfile、cargo-chef 快取相依、musl/distroless 極小映像、docker-compose 帶資料庫、健康檢查。</p><div class="day-tags"><span>Dockerfile</span><span>cargo-chef</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="28"><div class="day-body"><div class="day-top"><span class="day-num">DAY 28</span><span class="day-title">CI 流水線</span></div><p class="day-detail">GitHub Actions：cargo build / test / clippy -D warnings / fmt --check 自動跑，（選配）publish image。</p><div class="day-tags"><span>GitHub Actions</span><span>CI</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="29"><div class="day-body"><div class="day-top"><span class="day-num">DAY 29</span><span class="day-title">文件與打磨</span></div><p class="day-detail">README 與架構決策、rustdoc 註解、OpenAPI（utoipa 或手寫）、跑 clippy 清掉警告與死碼。</p><div class="day-tags"><span>README</span><span>rustdoc</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="30"><div class="day-body"><div class="day-top"><span class="day-num">DAY 30</span><span class="day-title">自我 code review 與收尾 ★</span></div><p class="day-detail">對照 Rust API Guidelines 與 clippy 做最後重構，寫一段回顧，並規劃下一步（進階 async、效能、unsafe/FFI、WASM）。</p><div class="day-tags"><span>code review ★</span><span>retro</span></div></div></label>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Deliverable · 業界感小作品</div>
+    <h2 class="reveal">不要做 To-Do List</h2>
+    <p class="section-sub reveal">選一個你的後端背景能駕馭、又能展示完整工程能力的題目。功能不必多，<strong style="color:var(--text)">架構要對</strong>。</p>
+
+    <div class="project reveal">
+      <div class="project-top">
+        <span class="label">PROJECT · REST API</span>
+        <h3>訂單／庫存管理 API</h3>
+        <p>三個聚合：商品（Product）、庫存（Inventory）、訂單（Order）。用 axum + sqlx + tokio 提供建立訂單時扣庫存、查詢、分頁、過濾等 endpoints。重點不在功能多寡，而在於它能展示面試官與 senior 真正在看的工程能力。</p>
+      </div>
+      <div class="project-body">
+        <div class="checklist-title">刻意展示這些（= 業界水準的拆分點）</div>
+        <ul class="checklist">
+          <li>分層架構<small>handler → service → repository + DTO</small></li>
+          <li>sqlx + migrations<small>資料層與版本化</small></li>
+          <li>State + Arc 依賴組裝<small>明確注入，無 DI 容器</small></li>
+          <li>validator 輸入驗證<small>請求合法性</small></li>
+          <li>統一 AppError → IntoResponse<small>一致錯誤回應</small></li>
+          <li>JWT 認證<small>保護 endpoints</small></li>
+          <li>tracing 結構化日誌<small>可觀測性</small></li>
+          <li>單元 + 整合測試<small>至少一條端到端</small></li>
+          <li>多階段 Dockerfile<small>極小映像、打包交付</small></li>
+          <li>GitHub Actions CI<small>行有餘力加分</small></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="notes">
+      <div class="note reveal">
+        <div class="n">⚠ 別過早最佳化</div>
+        <p>進階泛型、巨集、unsafe、零複製那些等你站穩再說。先讓它能跑、測試會過、clippy 全綠、結構乾淨——這幾件事比花俏的抽象更有說服力。</p>
+      </div>
+      <div class="note reveal">
+        <div class="n">⚠ 查資料的姿勢</div>
+        <p>不確定的設計，先翻 <b>The Rust Book</b> 與 <b>Rust API Guidelines</b>，再搜「Rust axum best practices 2026」。讓 <b>clippy</b> 當你的免費 reviewer，README 寫清楚架構決策，這份作品就有分量。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ build succeeded</span> · 30 days → portfolio-ready · <a href="index.html">進入每日總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="assets/app.js"></script>
+</body>
+</html>

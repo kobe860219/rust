@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 13 · 測試 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-13">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 2 · 進階特性</span>
+      <span class="sep">/</span>
+      <b>Day 13</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-12.html">← Day 12</a>
+      <a href="day-14.html">Day 14 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 13 / 30</span>
+      <span class="week-pill">Week 2 · 工程習慣</span>
+    </div>
+    <h1 class="day-title reveal">測試</h1>
+    <p class="lede reveal">Rust 內建測試框架——<b>單元測試</b>寫在模組內，<b>整合測試</b>放 <code>tests/</code>，連文件範例都會被 <b>cargo test</b> 執行。測試不是事後補，是 Rust 工程文化的核心。</p>
+    <div class="chips reveal">
+      <span class="chip star">cargo test</span>
+      <span class="chip">integration</span>
+      <span class="chip">doc tests</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>#[test]</code> 與 <code>#[cfg(test)] mod tests</code> 寫單元測試，並用 <code>cargo test</code> 執行全部。</li>
+      <li>用 <code>assert!</code>、<code>assert_eq!</code>、<code>assert_ne!</code> 斷言結果，理解失敗時的訊息格式。</li>
+      <li>用 <code>#[should_panic(expected = "...")]</code> 測試預期 panic，以及讓測試回傳 <code>Result&lt;(), E&gt;</code> 並用 <code>?</code> 傳播錯誤。</li>
+      <li>在 <code>tests/</code> 目錄下寫整合測試，測試 crate 的公開 API。</li>
+      <li>在 <code>///</code> 文件註解中寫 doc test，讓文件範例永遠可編譯、可執行。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">pytest 與 cargo test 的概念幾乎一一對應，但 Rust 把測試工具內建在語言與 Cargo 中，無需額外安裝。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>pytest</code><small>需 pip install，外部框架</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>cargo test</code><small>內建，無需安裝任何套件</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>def test_foo(): ...</code><small>函式名以 test_ 開頭即為測試</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>#[test] fn foo() { ... }</code><small>屬性標記，名字不限</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>assert result == expected</code><small>內建 assert，訊息有限</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>assert_eq!(result, expected)</code><small>失敗時印出左右兩側值，除錯友善</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>pytest.raises(ValueError)</code><small>測試預期例外</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>#[should_panic(expected = "...")]</code><small>測試預期 panic，可驗證訊息子字串</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>單元測試——#[cfg(test)] mod tests</h3>
+      <p>單元測試寫在<b>同一個原始檔</b>內，放在 <code>#[cfg(test)]</code> 標記的子模組中——這個模組只在 <code>cargo test</code> 時才編譯，不會進入正式執行檔。因為測試模組在同一檔案，<b>可以存取私有函式</b>，這是刻意設計。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">test_math.py</span></div>
+<pre><span class="k">def</span> <span class="m">add</span>(a, b):
+    <span class="k">return</span> a + b
+
+<span class="c"># pytest 慣例：test_ 開頭</span>
+<span class="k">def</span> <span class="m">test_add</span>():
+    <span class="k">assert</span> <span class="m">add</span>(<span class="n">2</span>, <span class="n">3</span>) == <span class="n">5</span>
+
+<span class="k">def</span> <span class="m">test_add_negative</span>():
+    <span class="k">assert</span> <span class="m">add</span>(-<span class="n">1</span>, <span class="n">1</span>) == <span class="n">0</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">src/math.rs</span></div>
+<pre><span class="k">pub fn</span> <span class="m">add</span>(a: <span class="t">i32</span>, b: <span class="t">i32</span>) -&gt; <span class="t">i32</span> {
+    a + b
+}
+
+<span class="c">// 只在 cargo test 時編譯</span>
+<span class="k">#[cfg(test)]</span>
+<span class="k">mod</span> tests {
+    <span class="k">use super</span>::*;  <span class="c">// 引入父模組的所有項目</span>
+
+    <span class="k">#[test]</span>
+    <span class="k">fn</span> <span class="m">test_add</span>() {
+        <span class="m">assert_eq!</span>(<span class="m">add</span>(<span class="n">2</span>, <span class="n">3</span>), <span class="n">5</span>);
+    }
+
+    <span class="k">#[test]</span>
+    <span class="k">fn</span> <span class="m">test_add_negative</span>() {
+        <span class="m">assert_eq!</span>(<span class="m">add</span>(-<span class="n">1</span>, <span class="n">1</span>), <span class="n">0</span>);
+    }
+}</pre>
+        </div>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>cargo test                    <span class="c"># 執行全部測試</span>
+cargo test test_add           <span class="c"># 只跑名稱含 test_add 的測試</span>
+cargo test -- --nocapture     <span class="c"># 顯示 println! 輸出</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>測試行為——should_panic 與 Result 測試</h3>
+      <p>除了斷言正確結果，還要測「應該失敗的情況」。<code>#[should_panic]</code> 期待函式 panic；加上 <code>expected</code> 驗證 panic 訊息包含指定子字串。另一種方式是讓測試函式回傳 <code>Result&lt;(), E&gt;</code>，可用 <code>?</code> 傳播錯誤——測試回傳 <code>Err</code> 視為失敗。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/lib.rs</span></div>
+<pre><span class="k">pub fn</span> <span class="m">divide</span>(a: <span class="t">f64</span>, b: <span class="t">f64</span>) -&gt; <span class="t">f64</span> {
+    <span class="k">if</span> b == <span class="n">0.0</span> {
+        <span class="m">panic!</span>(<span class="s">"division by zero"</span>);
+    }
+    a / b
+}
+
+<span class="k">pub fn</span> <span class="m">parse_port</span>(s: &amp;<span class="k">str</span>) -&gt; <span class="t">Result</span>&lt;<span class="t">u16</span>, <span class="t">std</span>::<span class="t">num</span>::<span class="t">ParseIntError</span>&gt; {
+    s.<span class="m">parse</span>::&lt;<span class="t">u16</span>&gt;()
+}
+
+<span class="k">#[cfg(test)]</span>
+<span class="k">mod</span> tests {
+    <span class="k">use super</span>::*;
+
+    <span class="c">// 測試預期 panic，驗證訊息子字串</span>
+    <span class="k">#[test]</span>
+    <span class="k">#[should_panic(expected = </span><span class="s">"division by zero"</span><span class="k">)]</span>
+    <span class="k">fn</span> <span class="m">test_divide_by_zero</span>() {
+        <span class="m">divide</span>(<span class="n">1.0</span>, <span class="n">0.0</span>);
+    }
+
+    <span class="c">// 回傳 Result 的測試，失敗自動報錯</span>
+    <span class="k">#[test]</span>
+    <span class="k">fn</span> <span class="m">test_parse_port</span>() -&gt; <span class="t">Result</span>&lt;(), <span class="t">std</span>::<span class="t">num</span>::<span class="t">ParseIntError</span>&gt; {
+        <span class="k">let</span> port = <span class="m">parse_port</span>(<span class="s">"8080"</span>)?;
+        <span class="m">assert_eq!</span>(port, <span class="n">8080</span>);
+        <span class="t">Ok</span>(())
+    }
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>整合測試——tests/ 目錄</h3>
+      <p><code>tests/</code> 目錄下的每個 <code>.rs</code> 檔都是獨立的 crate，只能呼叫你的 library 的<b>公開 API</b>，模擬外部使用者的視角。這正是整合測試的意義：確保公開介面如預期運作。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">專案佈局</span></div>
+<pre>src/
+  lib.rs
+tests/
+  integration_test.rs   <span class="c"># 獨立 crate，只能用 pub API</span>
+  common/
+    mod.rs              <span class="c"># 測試共用輔助函式</span></pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">tests/integration_test.rs</span></div>
+<pre><span class="c">// 不需要 #[cfg(test)]，整個檔案就是測試</span>
+<span class="k">use</span> mylib::<span class="m">add</span>;
+
+<span class="k">#[test]</span>
+<span class="k">fn</span> <span class="m">test_add_from_outside</span>() {
+    <span class="c">// 只能用 pub 函式</span>
+    <span class="m">assert_eq!</span>(<span class="m">add</span>(<span class="n">10</span>, <span class="n">20</span>), <span class="n">30</span>);
+}
+
+<span class="c">// 共用輔助：放 tests/common/mod.rs</span>
+<span class="k">mod</span> common;
+
+<span class="k">#[test]</span>
+<span class="k">fn</span> <span class="m">test_with_helper</span>() {
+    <span class="k">let</span> result = common::<span class="m">setup_and_add</span>(<span class="n">3</span>, <span class="n">4</span>);
+    <span class="m">assert_eq!</span>(result, <span class="n">7</span>);
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>Doc tests——文件即測試</h3>
+      <p>在 <code>///</code> 文件註解中以 <code>```</code> 包裹的 Rust 程式碼，<code>cargo test</code> 會自動編譯並執行。這確保文件範例永遠正確——文件過時就會失敗，強迫你同步更新。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/lib.rs</span></div>
+<pre><span class="c">/// 將兩個整數相加。</span>
+<span class="c">///</span>
+<span class="c">/// # Examples</span>
+<span class="c">///</span>
+<span class="c">/// ```</span>
+<span class="c">/// use mylib::add;</span>
+<span class="c">///</span>
+<span class="c">/// assert_eq!(add(2, 3), 5);</span>
+<span class="c">/// assert_eq!(add(-1, 1), 0);</span>
+<span class="c">/// ```</span>
+<span class="k">pub fn</span> <span class="m">add</span>(a: <span class="t">i32</span>, b: <span class="t">i32</span>) -&gt; <span class="t">i32</span> {
+    a + b
+}</pre>
+      </div>
+      <div class="keynote reveal">
+        <h3>// 文件即測試</h3>
+        <p>在 Python 世界，doctest 存在但很少被嚴格執行。Rust 把 doc test 與 <code>cargo test</code> 整合，讓<b>「文件裡的範例壞掉」成為編譯期 / 測試期錯誤</b>。這讓 Rust 生態的 crate 文件品質普遍很高——你在 docs.rs 看到的範例幾乎都是可執行且正確的。</p>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>為 Day 11 的 <code>Expr::eval</code> 函式在 <code>#[cfg(test)] mod tests</code> 中寫至少三個 <code>#[test]</code>，用 <code>assert_eq!</code> 驗證 <code>Num</code>、<code>Add</code> 與巢狀 <code>Add</code> 的結果。</li>
+        <li>為一個會 panic 的函式（如 index out of bounds 或你自己寫的驗證邏輯）加上 <code>#[should_panic(expected = "...")]</code> 測試。</li>
+        <li>在 <code>tests/</code> 目錄建立 <code>tests/api_test.rs</code>，引用你的 library crate 的公開函式，寫一個整合測試並讓 <code>cargo test</code> 全綠。</li>
+        <li>為 Day 12 模組中的某個公開函式加上 <code>///</code> 文件註解並附上 doc test 範例，跑 <code>cargo test --doc</code> 確認通過。</li>
+        <li>故意讓一個 doc test 失敗（改錯預期值），觀察 <code>cargo test</code> 的錯誤訊息格式，再修正回來。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>整合測試只能測 library crate（<code>src/lib.rs</code>），無法直接測 binary crate（<code>src/main.rs</code>）的 <code>main</code>。因此常見做法是把邏輯放在 lib，由 main 呼叫，整合測試再測 lib。<code>cargo test -- --nocapture</code> 可顯示測試中的 <code>println!</code> 輸出。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d13c1"><span class="c-text">會用 <code>#[cfg(test)] mod tests</code> 結構寫單元測試，且測試可存取私有函式</span></li>
+      <li class="check"><input type="checkbox" data-check="d13c2"><span class="c-text">用過 <code>assert_eq!</code>、<code>assert_ne!</code>、<code>#[should_panic]</code>，知道失敗時各自顯示什麼</span></li>
+      <li class="check"><input type="checkbox" data-check="d13c3"><span class="c-text">在 <code>tests/</code> 目錄寫過整合測試，理解它只能測公開 API</span></li>
+      <li class="check"><input type="checkbox" data-check="d13c4"><span class="c-text">為至少一個函式寫了 doc test，並用 <code>cargo test --doc</code> 通過</span></li>
+      <li class="check"><input type="checkbox" data-check="d13c5"><span class="c-text"><code>cargo test</code> 全綠，理解「文件即測試」的 Rust 工程文化</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://doc.rust-lang.org/book/ch11-00-testing.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Rust Book — Ch.11 測試</div>
+        <div class="r-desc">單元、整合、doc test 完整官方說明</div>
+      </a>
+      <a href="https://rustlings.cool/" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">Rustlings — tests</div>
+        <div class="r-desc">動手修 assert、should_panic、Result 測試練習</div>
+      </a>
+      <a href="https://doc.rust-lang.org/rust-by-example/testing.html" target="_blank" rel="noopener">
+        <div class="r-kind">Examples</div>
+        <div class="r-title">Rust by Example — Testing</div>
+        <div class="r-desc">含程式碼的簡短示範，適合快速查閱</div>
+      </a>
+      <a href="https://nexte.st/" target="_blank" rel="noopener">
+        <div class="r-kind">Tool</div>
+        <div class="r-title">cargo-nextest</div>
+        <div class="r-desc">更快的測試執行器，CI 環境常用，輸出更易讀</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-12.html"><span class="dir">← 上一天</span><span class="pg-title">Day 12 · 模組、crate 與專案結構</span></a>
+      <a class="next" href="day-14.html"><span class="dir">下一天 →</span><span class="pg-title">Day 14 · 整合複習</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 13 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

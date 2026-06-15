@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 04 · 借用與切片 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-04">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 1 · 語言核心</span>
+      <span class="sep">/</span>
+      <b>Day 04</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-03.html">← Day 03</a>
+      <a href="day-05.html">Day 05 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 04 / 30</span>
+      <span class="week-pill">Week 1 · 建立 Rust 直覺</span>
+    </div>
+    <h1 class="day-title reveal">借用與切片</h1>
+    <p class="lede reveal">不想每次都轉移所有權？用<b>借用（references）</b>。<b>借用規則</b>是借用檢查器（borrow checker）的核心——一旦掌握，你就真正入門 Rust 了。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">&amp;/&amp;mut</span>
+      <span class="chip">borrow rules</span>
+      <span class="chip">slices</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>建立並使用<b>不可變借用</b> <code>&amp;T</code>，說明它與 move 的差別（不轉移所有權）。</li>
+      <li>建立並使用<b>可變借用</b> <code>&amp;mut T</code>，並說明同一時間只能有一個 <code>&amp;mut</code>。</li>
+      <li>解釋借用規則（任意多個 <code>&amp;T</code> 或唯一一個 <code>&amp;mut T</code>，且不可同時），以及它如何防止資料競爭。</li>
+      <li>使用<b>字串切片</b> <code>&amp;str</code> 與<b>陣列切片</b> <code>&amp;[T]</code>，理解半開區間 <code>a..b</code>。</li>
+      <li>寫出接受 <code>&amp;str</code> 的函式，說明為何它比接受 <code>&amp;String</code> 更通用。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 幾乎一切都是參考，但沒有可變性區分。Rust 把這件事做得明確又嚴格。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>def greet(s: str): ...</code><small>傳參數預設傳參考（Python 一切皆物件參考）</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>fn greet(s: &amp;String) { ... }</code><small>顯式 &amp; 表示借用，不轉移所有權</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>def append(lst: list): lst.append(1)</code><small>可以直接修改，沒有可變性區分</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>fn push(v: &amp;mut Vec&lt;i32&gt;) { v.push(1); }</code><small>&amp;mut 明確表示「我要修改它」</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>s = "hello world"; sub = s[0:5]</code><small>字串切片，產生新字串</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>let sub = &amp;s[0..5];</code><small>&amp;str 切片：借用原字串的一段，零複製</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>lst = [1,2,3,4,5]; part = lst[1:3]</code><small>list 切片，複製元素到新 list</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>let part: &amp;[i32] = &amp;v[1..3];</code><small>&amp;[T] 切片：借用原 Vec 的一段，零複製</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>不可變借用 &amp;T</h3>
+      <p>借用（reference）讓你在<b>不轉移所有權</b>的情況下使用值。不可變借用 <code>&amp;T</code> 讓你讀取值，原 owner 仍然有效，函式結束後也不會 drop 值。可以同時有<b>任意多個</b>不可變借用。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">傳值（共享參考）</span></div>
+<pre><span class="k">def</span> <span class="m">get_len</span>(s: str) -&gt; int:
+    <span class="k">return</span> <span class="m">len</span>(s)
+
+msg = <span class="s">"hello"</span>
+n = <span class="m">get_len</span>(msg)
+<span class="k">print</span>(msg)  <span class="c"># 仍可用</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">不可變借用</span></div>
+<pre><span class="k">fn</span> <span class="m">get_len</span>(s: &amp;<span class="t">String</span>) -&gt; <span class="t">usize</span> {
+    s.<span class="m">len</span>()  <span class="c">// 讀取，不 move</span>
+}
+
+<span class="k">let</span> msg = <span class="t">String</span>::<span class="m">from</span>(<span class="s">"hello"</span>);
+<span class="k">let</span> n = <span class="m">get_len</span>(&amp;msg);  <span class="c">// 傳借用</span>
+<span class="m">println!</span>(<span class="s">"{msg}"</span>);      <span class="c">// msg 仍有效</span></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>可變借用 &amp;mut T</h3>
+      <p>若要透過借用<b>修改</b>值，使用 <code>&amp;mut T</code>。<b>同一時間只能有一個 <code>&amp;mut</code> 借用</b>，且不能與任何 <code>&amp;T</code> 並存——這是借用檢查器防止資料競爭的核心。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">可變借用</span></div>
+<pre><span class="k">fn</span> <span class="m">add_suffix</span>(s: &amp;<span class="k">mut</span> <span class="t">String</span>) {
+    s.<span class="m">push_str</span>(<span class="s">"!"</span>);  <span class="c">// 透過 &amp;mut 修改</span>
+}
+
+<span class="k">let mut</span> msg = <span class="t">String</span>::<span class="m">from</span>(<span class="s">"hello"</span>);
+<span class="m">add_suffix</span>(&amp;<span class="k">mut</span> msg);  <span class="c">// 傳可變借用</span>
+<span class="m">println!</span>(<span class="s">"{msg}"</span>);      <span class="c">// "hello!"</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">⚠ 一個 &amp;mut 或多個 &amp;——不可兼得</div>
+        <p>這條鐵則防止<b>資料競爭（data race）</b>：如果有人正在修改資料（<code>&amp;mut</code>），就不能有任何人同時讀取或修改它（<code>&amp;T</code> 或另一個 <code>&amp;mut T</code>）。這個保證在<b>編譯期</b>完成，零執行期成本。</p>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">借用規則衝突示範</span></div>
+<pre><span class="k">let mut</span> s = <span class="t">String</span>::<span class="m">from</span>(<span class="s">"hello"</span>);
+
+<span class="k">let</span> r1 = &amp;s;         <span class="c">// OK：不可變借用</span>
+<span class="k">let</span> r2 = &amp;s;         <span class="c">// OK：可以有多個 &amp;T</span>
+<span class="m">println!</span>(<span class="s">"{r1} {r2}"</span>);  <span class="c">// r1, r2 在此最後使用</span>
+
+<span class="c">// r1, r2 的借用範圍到上一行結束（NLL: Non-Lexical Lifetime）</span>
+<span class="k">let</span> r3 = &amp;<span class="k">mut</span> s;    <span class="c">// OK：此時已無 &amp;T 借用</span>
+<span class="m">println!</span>(<span class="s">"{r3}"</span>);
+
+<span class="c">// 若 r1 還活著，r3 就會編譯錯誤：</span>
+<span class="c">// cannot borrow `s` as mutable because it is also borrowed as immutable</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>借用規則與借用檢查器</h3>
+      <p>完整的借用規則只有兩條，編譯期嚴格執行：</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">借用規則</span></div>
+<pre><span class="c">// 規則 1：任意多個不可變借用 &amp;T 可以共存</span>
+<span class="c">// 規則 2：唯一一個可變借用 &amp;mut T，且不可與 &amp;T 並存</span>
+<span class="c">//</span>
+<span class="c">// 此外：借用的生命週期不能超過 owner</span>
+<span class="c">// （避免懸空參考 dangling reference）</span>
+
+<span class="k">fn</span> <span class="m">dangle</span>() -&gt; &amp;<span class="t">String</span> {   <span class="c">// ← 編譯錯誤！</span>
+    <span class="k">let</span> s = <span class="t">String</span>::<span class="m">from</span>(<span class="s">"hi"</span>);
+    &amp;s  <span class="c">// s 在函式結束後 drop，回傳懸空參考</span>
+}     <span class="c">// 編譯器擋住，執行期不可能發生</span></pre>
+      </div>
+      <p>編譯器的<b>非詞法生命週期（NLL, Non-Lexical Lifetimes）</b>能精確計算借用的實際使用範圍，讓規則比以前寬鬆得多——借用在最後一次使用後就結束，不是等到作用域 <code>}</code>。</p>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>切片：&amp;str 與 &amp;[T]</h3>
+      <p><b>切片</b>是對連續資料的<b>借用視窗</b>——不複製資料，只記錄起始位址與長度。<code>&amp;str</code> 是字串切片，<code>&amp;[T]</code> 是任意型別的陣列/Vec 切片。區間 <code>a..b</code> 是半開（不含 b），<code>a..=b</code> 含端點。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">字串切片</span></div>
+<pre><span class="k">let</span> s = <span class="t">String</span>::<span class="m">from</span>(<span class="s">"hello world"</span>);
+
+<span class="k">let</span> hello: &amp;<span class="t">str</span> = &amp;s[<span class="n">0</span>..<span class="n">5</span>];   <span class="c">// "hello"（byte 0~4）</span>
+<span class="k">let</span> world: &amp;<span class="t">str</span> = &amp;s[<span class="n">6</span>..];    <span class="c">// "world"（6 到結尾）</span>
+<span class="k">let</span> full:  &amp;<span class="t">str</span> = &amp;s[..];      <span class="c">// 整個字串</span>
+
+<span class="c">// 字面值本身就是 &amp;str</span>
+<span class="k">let</span> literal: &amp;<span class="t">str</span> = <span class="s">"compile-time"</span>;</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">Vec 切片 &amp;[T]</span></div>
+<pre><span class="k">let</span> v = <span class="m">vec!</span>[<span class="n">10</span>, <span class="n">20</span>, <span class="n">30</span>, <span class="n">40</span>, <span class="n">50</span>];
+
+<span class="k">let</span> mid: &amp;[<span class="t">i32</span>] = &amp;v[<span class="n">1</span>..<span class="n">4</span>];  <span class="c">// [20, 30, 40]</span>
+<span class="m">println!</span>(<span class="s">"{:?}"</span>, mid);
+
+<span class="c">// 接受切片比接受 Vec 更通用——可傳陣列或 Vec</span>
+<span class="k">fn</span> <span class="m">sum</span>(nums: &amp;[<span class="t">i32</span>]) -&gt; <span class="t">i32</span> {
+    nums.<span class="m">iter</span>().<span class="m">sum</span>()
+}
+<span class="k">let</span> arr = [<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>];
+<span class="m">println!</span>(<span class="s">"{}"</span>, <span class="m">sum</span>(&amp;arr));  <span class="c">// 陣列</span>
+<span class="m">println!</span>(<span class="s">"{}"</span>, <span class="m">sum</span>(&amp;v));    <span class="c">// Vec（自動解參考到 &amp;[i32]）</span></pre>
+      </div>
+      <p><b>函式參數用 <code>&amp;str</code> 而非 <code>&amp;String</code></b> 是 Rust 慣用法——<code>&amp;str</code> 同時接受字串字面值與 <code>String</code> 的借用（Deref 強制轉換），更通用：</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">不夠通用</span></div>
+<pre><span class="k">fn</span> <span class="m">greet</span>(s: &amp;<span class="t">String</span>) {
+    <span class="m">println!</span>(<span class="s">"Hi {s}"</span>);
+}
+<span class="c">// 只能傳 &amp;String，字面值要繞路</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">慣用寫法</span></div>
+<pre><span class="k">fn</span> <span class="m">greet</span>(s: &amp;<span class="t">str</span>) {
+    <span class="m">println!</span>(<span class="s">"Hi {s}"</span>);
+}
+<span class="m">greet</span>(<span class="s">"literal"</span>);           <span class="c">// OK</span>
+<span class="m">greet</span>(&amp;<span class="t">String</span>::<span class="m">from</span>(<span class="s">"x"</span>)); <span class="c">// OK（Deref）</span></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>借用規則乍看嚴苛，其實只有一個直覺：<b>讀的時候可以多人一起讀，寫的時候只能一人獨佔</b>。這和資料庫讀寫鎖的語意完全一致，只是 Rust 在編譯期就強制執行，不需要任何執行期鎖。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>把 Day 3 的 <code>fn consume(s: String)</code> 改成 <code>fn print_len(s: &amp;String)</code>，確認呼叫後原變數仍然有效，理解借用與 move 的差異。</li>
+        <li>示範借用規則衝突：同時建立 <code>let r1 = &amp;s</code> 與 <code>let r2 = &amp;mut s</code> 並都使用，讀懂編譯器錯誤訊息（「cannot borrow as mutable because it is also borrowed as immutable」）。</li>
+        <li>把上面改成先用完 <code>r1</code>（<code>println!</code>），再建立 <code>r2</code>（利用 NLL），確認通過編譯。</li>
+        <li>寫一個 <code>fn first_word(s: &amp;str) -&gt; &amp;str</code>，找到第一個空格並回傳前段字串切片（<code>&amp;s[..i]</code>）；用字面值與 <code>String</code> 分別呼叫它。</li>
+        <li>寫一個 <code>fn largest(nums: &amp;[i32]) -&gt; i32</code>，遍歷切片找最大值；分別傳入陣列與 <code>Vec</code>，確認都能用。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>找第一個空格可用 <code>s.bytes().enumerate()</code> 或 <code>s.find(' ')</code>——用後者更簡潔。若 <code>find</code> 回傳 <code>Option&lt;usize&gt;</code>，先用 <code>.unwrap_or(s.len())</code> 取值；Day 5 會學 <code>match</code> 優雅處理。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d4c1"><span class="c-text">能解釋 <code>&amp;T</code> 不可變借用與 <code>&amp;mut T</code> 可變借用的語意差別</span></li>
+      <li class="check"><input type="checkbox" data-check="d4c2"><span class="c-text">能說出借用規則：多個 <code>&amp;T</code> 可共存，<code>&amp;mut T</code> 必須獨佔</span></li>
+      <li class="check"><input type="checkbox" data-check="d4c3"><span class="c-text">能解釋 NLL 讓借用範圍在最後使用後結束（而非等到 <code>}</code>）</span></li>
+      <li class="check"><input type="checkbox" data-check="d4c4"><span class="c-text">能用 <code>&amp;s[a..b]</code> 取得 <code>&amp;str</code> 切片，並說明零複製的意義</span></li>
+      <li class="check"><input type="checkbox" data-check="d4c5"><span class="c-text">知道函式參數用 <code>&amp;str</code> 比 <code>&amp;String</code> 更通用，能說明原因</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Rust Book · Ch 4.2</div>
+        <div class="r-desc">References and Borrowing——官方借用規則完整解說</div>
+      </a>
+      <a href="https://doc.rust-lang.org/book/ch04-03-slices.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">The Rust Book · Ch 4.3</div>
+        <div class="r-desc">The Slice Type——&amp;str 與 &amp;[T] 完整說明，含 first_word 範例</div>
+      </a>
+      <a href="https://github.com/rust-lang/rustlings" target="_blank" rel="noopener">
+        <div class="r-kind">Practice</div>
+        <div class="r-title">Rustlings · references / slices</div>
+        <div class="r-desc">references 與 slices 系列練習，從錯誤訊息中熟悉借用檢查器</div>
+      </a>
+      <div class="res-item">
+        <div class="r-kind">Tip</div>
+        <div class="r-title">讀懂借用錯誤</div>
+        <div class="r-desc">遇到 borrow checker 錯誤，找到「note: borrow later used here」——那行才是衝突的根源，往上找才是借用的起點</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-03.html"><span class="dir">← 上一天</span><span class="pg-title">Day 03 · 所有權</span></a>
+      <a class="next" href="day-05.html"><span class="dir">下一天 →</span><span class="pg-title">Day 05 · struct、enum 與模式比對</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 04 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

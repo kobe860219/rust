@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 23 · 認證與授權 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-23">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 4 · 收尾</span>
+      <span class="sep">/</span>
+      <b>Day 23</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-22.html">← Day 22</a>
+      <a href="day-24.html">Day 24 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 23 / 30</span>
+      <span class="week-pill">Week 4 · 業界水準</span>
+    </div>
+    <h1 class="day-title reveal">認證與授權</h1>
+    <p class="lede reveal">保護你的 endpoints——<b>JWT 簽發與驗證</b>、用 <b>extractor / middleware</b> 帶入 user，讓每個 handler 都能安全地存取 claims。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">JWT</span>
+      <span class="chip">middleware</span>
+      <span class="chip">claims</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>分清<b>認證（Authentication）</b>與<b>授權（Authorization）</b>在 API 設計中的角色。</li>
+      <li>用 <code>jsonwebtoken</code> crate 簽發帶有 <code>exp</code>、<code>sub</code>、<code>role</code> 欄位的 JWT。</li>
+      <li>實作自訂 extractor（<code>FromRequestParts</code>）解析 <code>Authorization: Bearer</code> 標頭並驗簽。</li>
+      <li>將解析好的 <code>Claims</code> 帶入 handler，讓業務邏輯直接取用使用者身分。</li>
+      <li>以 <code>role</code> 欄位做路由層授權，限制 admin-only endpoint 的存取。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 生態有現成的裝飾器語法，Rust 用 extractor 與 middleware 達到同等效果，且型別更嚴格。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>import jwt; jwt.encode(payload, secret)</code><small>pyjwt 簽發 JWT</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>jsonwebtoken::encode(&amp;Header::default(), &amp;claims, &amp;key)</code><small>jsonwebtoken crate，型別化 claims struct</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>@login_required</code><small>Flask/Django 裝飾器保護 view</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>impl FromRequestParts for AuthUser</code><small>axum extractor：在 handler 簽名中加參數即自動驗證</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>request.user</code><small>框架注入的當前使用者物件</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>AuthUser(claims): AuthUser</code><small>extractor 解構，直接在 handler 參數取到 claims</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>if not user.is_admin: raise HTTPException(403)</code><small>手動在 view 內做角色檢查</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>AdminUser extractor 或 middleware layer</code><small>在 extractor 層就拒絕，handler 永遠拿到合法使用者</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>認證 vs 授權，以及 JWT 結構</h3>
+      <p><b>認證</b>回答「你是誰？」——確認 token 簽名有效、未過期。<b>授權</b>回答「你能做什麼？」——依 <code>role</code>、scope 決定。JWT 由三段 Base64URL 組成：header（演算法）、payload（claims）、signature。重點欄位：</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/auth.rs</span></div>
+<pre><span class="k">use</span> serde::{<span class="t">Deserialize</span>, <span class="t">Serialize</span>};
+
+<span class="c">// Claims 是 JWT payload 的 Rust 對應</span>
+<span class="k">#[derive(Debug, Serialize, Deserialize, Clone)]</span>
+<span class="k">pub struct</span> <span class="t">Claims</span> {
+    <span class="k">pub</span> sub: <span class="t">String</span>,     <span class="c">// subject：通常放 user_id</span>
+    <span class="k">pub</span> role: <span class="t">String</span>,    <span class="c">// 自訂欄位：例如 "user" / "admin"</span>
+    <span class="k">pub</span> exp: <span class="t">usize</span>,      <span class="c">// expiration（Unix timestamp，必填）</span>
+    <span class="k">pub</span> iat: <span class="t">usize</span>,      <span class="c">// issued at</span>
+}</pre>
+      </div>
+      <p>JWT 不加密，只簽名——payload 內容任何人都能解碼讀取，<b>別放密碼或敏感資料</b>。</p>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>簽發 JWT（encode）</h3>
+      <p>在 <code>POST /auth/login</code> 驗完帳密後，用 <code>jsonwebtoken::encode</code> 建立 token。密鑰從環境變數取（詳見 Day 24），<b>絕對不要硬編碼</b>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">Cargo.toml</span></div>
+<pre><span class="k">[dependencies]</span>
+jsonwebtoken = <span class="s">"9"</span>
+serde        = { version = <span class="s">"1"</span>, features = [<span class="s">"derive"</span>] }
+time         = <span class="s">"0.3"</span></pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/auth.rs</span></div>
+<pre><span class="k">use</span> jsonwebtoken::{encode, <span class="t">EncodingKey</span>, <span class="t">Header</span>};
+<span class="k">use</span> std::time::{<span class="t">SystemTime</span>, <span class="t">UNIX_EPOCH</span>};
+
+<span class="k">pub fn</span> <span class="m">issue_token</span>(
+    user_id: &amp;<span class="k">str</span>,
+    role: &amp;<span class="k">str</span>,
+    secret: &amp;<span class="k">str</span>,
+) -> <span class="t">Result</span>&lt;<span class="t">String</span>, jsonwebtoken::<span class="t">errors</span>::<span class="t">Error</span>&gt; {
+    <span class="k">let</span> now = <span class="t">SystemTime</span>::now()
+        .duration_since(<span class="t">UNIX_EPOCH</span>)
+        .unwrap()
+        .as_secs() <span class="k">as</span> <span class="t">usize</span>;
+
+    <span class="k">let</span> claims = <span class="t">Claims</span> {
+        sub:  user_id.to_owned(),
+        role: role.to_owned(),
+        iat:  now,
+        exp:  now + 60 * 60 * 24, <span class="c">// 24 小時</span>
+    };
+
+    encode(
+        &amp;<span class="t">Header</span>::default(),          <span class="c">// 預設 HS256</span>
+        &amp;claims,
+        &amp;<span class="t">EncodingKey</span>::from_secret(secret.as_bytes()),
+    )
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>驗證 extractor（FromRequestParts）</h3>
+      <p>axum 的 extractor 機制讓你把 token 解析邏輯放在一個地方，所有需要登入的 handler 只要在參數列加上 <code>AuthUser</code> 即自動觸發驗證——這是 Rust 慣用的「<b>型別即文件，型別即保證</b>」風格。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/auth.rs</span></div>
+<pre><span class="k">use</span> axum::{
+    async_trait,
+    extract::FromRequestParts,
+    http::{request::Parts, <span class="t">StatusCode</span>},
+};
+<span class="k">use</span> jsonwebtoken::{decode, <span class="t">DecodingKey</span>, <span class="t">Validation</span>};
+
+<span class="c">// 包裝 Claims，讓 axum 識別這是一個 extractor</span>
+<span class="k">pub struct</span> <span class="t">AuthUser</span>(<span class="k">pub</span> <span class="t">Claims</span>);
+
+<span class="k">#[async_trait]</span>
+<span class="k">impl</span>&lt;<span class="t">S</span>&gt; <span class="t">FromRequestParts</span>&lt;<span class="t">S</span>&gt; <span class="k">for</span> <span class="t">AuthUser</span>
+<span class="k">where</span>
+    <span class="t">S</span>: Send + Sync,
+{
+    <span class="k">type</span> <span class="t">Rejection</span> = (<span class="t">StatusCode</span>, &amp;<span class="k">'static str</span>);
+
+    <span class="k">async fn</span> <span class="m">from_request_parts</span>(
+        parts: &amp;<span class="k">mut</span> <span class="t">Parts</span>,
+        _state: &amp;<span class="t">S</span>,
+    ) -> <span class="t">Result</span>&lt;<span class="t">Self</span>, <span class="t">Self</span>::<span class="t">Rejection</span>&gt; {
+        <span class="c">// 1. 讀 Authorization header</span>
+        <span class="k">let</span> header = parts
+            .headers
+            .get(<span class="s">"Authorization"</span>)
+            .and_then(|v| v.to_str().ok())
+            .ok_or((<span class="t">StatusCode</span>::<span class="n">UNAUTHORIZED</span>, <span class="s">"missing token"</span>))?;
+
+        <span class="c">// 2. 取出 Bearer 後面的 token</span>
+        <span class="k">let</span> token = header
+            .strip_prefix(<span class="s">"Bearer "</span>)
+            .ok_or((<span class="t">StatusCode</span>::<span class="n">UNAUTHORIZED</span>, <span class="s">"invalid scheme"</span>))?;
+
+        <span class="c">// 3. 從 AppState 拿密鑰（透過 Extensions 或 State）</span>
+        <span class="k">let</span> secret = parts
+            .extensions
+            .get::&lt;<span class="t">Arc</span>&lt;<span class="t">AppState</span>&gt;&gt;()
+            .map(|s| s.jwt_secret.as_str())
+            .unwrap_or(<span class="s">""</span>);
+
+        <span class="c">// 4. 驗簽、解析 claims</span>
+        <span class="k">let</span> data = decode::&lt;<span class="t">Claims</span>&gt;(
+            token,
+            &amp;<span class="t">DecodingKey</span>::from_secret(secret.as_bytes()),
+            &amp;<span class="t">Validation</span>::default(),
+        )
+        .map_err(|_| (<span class="t">StatusCode</span>::<span class="n">UNAUTHORIZED</span>, <span class="s">"invalid token"</span>))?;
+
+        <span class="t">Ok</span>(<span class="t">AuthUser</span>(data.claims))
+    }
+}</pre>
+      </div>
+      <p>Handler 只需在參數列加 <code>AuthUser(claims): AuthUser</code>，axum 就會自動呼叫上面的實作；若驗證失敗，HTTP 401 在 handler 之前就回傳。</p>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>授權——從 claims 取 role</h3>
+      <p>認證只確認身分合法；授權才決定能否執行操作。可以再定義一個 <code>AdminUser</code> extractor，在解析 <code>Claims</code> 後檢查 <code>role == "admin"</code>，讓路由層直接帶型別保證。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/auth.rs</span></div>
+<pre><span class="k">pub struct</span> <span class="t">AdminUser</span>(<span class="k">pub</span> <span class="t">Claims</span>);
+
+<span class="k">#[async_trait]</span>
+<span class="k">impl</span>&lt;<span class="t">S</span>&gt; <span class="t">FromRequestParts</span>&lt;<span class="t">S</span>&gt; <span class="k">for</span> <span class="t">AdminUser</span>
+<span class="k">where</span>
+    <span class="t">S</span>: Send + Sync,
+{
+    <span class="k">type</span> <span class="t">Rejection</span> = (<span class="t">StatusCode</span>, &amp;<span class="k">'static str</span>);
+
+    <span class="k">async fn</span> <span class="m">from_request_parts</span>(
+        parts: &amp;<span class="k">mut</span> <span class="t">Parts</span>,
+        state: &amp;<span class="t">S</span>,
+    ) -> <span class="t">Result</span>&lt;<span class="t">Self</span>, <span class="t">Self</span>::<span class="t">Rejection</span>&gt; {
+        <span class="c">// 先做認證</span>
+        <span class="k">let</span> <span class="t">AuthUser</span>(claims) =
+            <span class="t">AuthUser</span>::from_request_parts(parts, state).await?;
+
+        <span class="c">// 再做授權</span>
+        <span class="k">if</span> claims.role != <span class="s">"admin"</span> {
+            <span class="k">return</span> <span class="t">Err</span>((<span class="t">StatusCode</span>::<span class="n">FORBIDDEN</span>, <span class="s">"admin only"</span>));
+        }
+
+        <span class="t">Ok</span>(<span class="t">AdminUser</span>(claims))
+    }
+}
+
+<span class="c">// admin-only handler：參數列直接用 AdminUser</span>
+<span class="k">pub async fn</span> <span class="m">admin_dashboard</span>(<span class="t">AdminUser</span>(claims): <span class="t">AdminUser</span>) -> &amp;<span class="k">'static str</span> {
+    <span class="s">"admin area"</span>
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 密鑰管理</div>
+        <p>本頁範例從 <code>AppState</code> 讀 <code>jwt_secret</code>——Day 24 會示範如何用 <code>dotenvy</code> 從環境變數注入。<b>絕對不要把密鑰寫死在程式碼或提交到 Git</b>——即使是測試分支。</p>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>Python 常把認證邏輯散落在各 view；Rust 的 extractor 讓你<b>一次寫好、到處複用</b>——handler 的型別簽名就是最清晰的 API 文件。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>新增 <code>POST /auth/login</code>：接受 JSON <code>{ "username": "...", "password": "..." }</code>，驗通後呼叫 <code>issue_token</code> 回傳 <code>{ "token": "..." }</code>。</li>
+        <li>實作 <code>AuthUser</code> extractor（完整實作 <code>FromRequestParts</code>），讓 handler 能在參數列直接取得 <code>Claims</code>。</li>
+        <li>在 <code>GET /orders</code> 與 <code>POST /orders</code> 加上 <code>AuthUser</code> 保護——未帶 token 或 token 無效時回傳 401。</li>
+        <li>新增 <code>GET /admin/stats</code>，使用 <code>AdminUser</code> extractor；用 <code>curl</code> 或 <code>HTTPie</code> 分別以 <code>role=user</code> 與 <code>role=admin</code> 的 token 驗證 403 / 200 行為。</li>
+        <li>為 <code>issue_token</code> 寫一個 <code>#[tokio::test]</code>：encode 後立刻 decode，斷言 <code>claims.sub</code> 正確。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>在 <code>Validation::default()</code> 中，<code>exp</code> 驗證是預設開啟的；測試時若需要略過過期檢查，可設 <code>validation.validate_exp = false</code>。記得在 <code>AppState</code> 裡存 <code>jwt_secret: String</code> 並在 <code>Router::with_state</code> 傳入。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d23c1"><span class="c-text">說得出認證與授權的差異，以及 JWT 三段結構的用途</span></li>
+      <li class="check"><input type="checkbox" data-check="d23c2"><span class="c-text"><code>POST /auth/login</code> 能成功回傳 JWT，payload 含 <code>sub</code>、<code>role</code>、<code>exp</code></span></li>
+      <li class="check"><input type="checkbox" data-check="d23c3"><span class="c-text">自訂 <code>AuthUser</code> extractor 能正確拒絕無效 / 過期 token，回傳 401</span></li>
+      <li class="check"><input type="checkbox" data-check="d23c4"><span class="c-text"><code>AdminUser</code> extractor 在 role 非 admin 時回傳 403</span></li>
+      <li class="check"><input type="checkbox" data-check="d23c5"><span class="c-text">JWT 密鑰不在程式碼裡，從 <code>AppState</code>（之後改 env）讀取</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://docs.rs/jsonwebtoken/latest/jsonwebtoken/" target="_blank" rel="noopener">
+        <div class="r-kind">Crate</div>
+        <div class="r-title">jsonwebtoken</div>
+        <div class="r-desc">encode / decode API、Validation 選項、演算法清單</div>
+      </a>
+      <a href="https://docs.rs/axum/latest/axum/extract/trait.FromRequestParts.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">axum · FromRequestParts</div>
+        <div class="r-desc">自訂 extractor 的完整 trait 定義與範例</div>
+      </a>
+      <a href="https://github.com/tokio-rs/axum/tree/main/examples/jwt" target="_blank" rel="noopener">
+        <div class="r-kind">Example</div>
+        <div class="r-title">axum JWT Example</div>
+        <div class="r-desc">官方示範：Bearer token 驗證的完整可執行範例</div>
+      </a>
+      <a href="https://jwt.io/" target="_blank" rel="noopener">
+        <div class="r-kind">Tool</div>
+        <div class="r-title">jwt.io Debugger</div>
+        <div class="r-desc">貼上 token 即可解碼 payload，偵錯時必備</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-22.html"><span class="dir">← 上一天</span><span class="pg-title">Day 22 · 驗證與一致的回應</span></a>
+      <a class="next" href="day-24.html"><span class="dir">下一天 →</span><span class="pg-title">Day 24 · 設定與可觀測性</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 23 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

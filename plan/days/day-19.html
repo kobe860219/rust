@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 19 · 資料庫（二）· 交易與查詢 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-19">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 3 · Web 後端</span>
+      <span class="sep">/</span>
+      <b>Day 19</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-18.html">← Day 18</a>
+      <a href="day-20.html">Day 20 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 19 / 30</span>
+      <span class="week-pill">Week 3 · 你的主場</span>
+    </div>
+    <h1 class="day-title reveal">資料庫（二）· 交易與查詢</h1>
+    <p class="lede reveal">交易確保「<b>扣庫存＋建訂單</b>」一致完成或全部復原；sqlx 的交易物件一旦 drop 而未 commit，就<b>自動 rollback</b>——Rust 的所有權在這裡幫你兜底。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">transaction</span>
+      <span class="chip">joins</span>
+      <span class="chip">async query</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>pool.begin().await?</code> 取得 <code>Transaction</code>，執行查詢後 <code>tx.commit().await?</code>。</li>
+      <li>理解 drop 未 commit 的交易會自動 rollback 的機制與 Rust 的關係。</li>
+      <li>在交易內用 <code>&amp;mut *tx</code> 執行多個 sqlx 查詢，保持原子性。</li>
+      <li>寫 JOIN 查詢並將結果投影到 DTO struct，避免 N+1 問題。</li>
+      <li>加入 LIMIT / OFFSET 分頁，並處理 <code>RowNotFound</code> 錯誤。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">SQLAlchemy Session 和 sqlx Transaction 概念一致，差別在 Rust 的 drop 語意讓你不可能「忘記 rollback」。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>session = Session()<br>try:<br>  session.commit()<br>except:<br>  session.rollback()<br>finally:<br>  session.close()</code><small>SQLAlchemy：手動 rollback，容易遺忘</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>let mut tx = pool.begin().await?;<br>// ...<br>tx.commit().await?;<br>// 若不 commit 直接 drop → 自動 rollback</code><small>drop 即 rollback，靠所有權保證，無法遺漏</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>session.execute(stmt)<br>session.execute(stmt2)</code><small>同一 session 內執行多條</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>sqlx::query(...).execute(&amp;mut *tx).await?;<br>sqlx::query(...).execute(&amp;mut *tx).await?;</code><small>傳 &amp;mut *tx 解參考交易物件</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>session.query(Order)<br>  .join(OrderItem)<br>  .filter(Order.id == id)<br>  .all()</code><small>ORM relationship 自動 JOIN</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>query_as::&lt;_, OrderWithItem&gt;(<br>  "SELECT o.id, oi.product_id ...<br>   FROM orders o JOIN order_items oi ..."<br>).fetch_all(&amp;pool).await?</code><small>手寫 JOIN，投影到 DTO struct</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>query.all()  # 全部撈</code><small>SQLAlchemy 預設無分頁</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>"SELECT ... LIMIT ? OFFSET ?"<br>.bind(size).bind(page * size)</code><small>明確 LIMIT/OFFSET，不讓全表掃描上線</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>交易的開始與提交</h3>
+      <p><code>pool.begin()</code> 回傳 <code>Transaction&lt;'_, Sqlite&gt;</code>。整個交易範圍完成後呼叫 <code>tx.commit()</code>；若中途有任何 <code>?</code> 把錯誤拋出，<code>tx</code> 離開作用域時自動執行 rollback——這是 Rust <code>Drop</code> trait 的功勞，不是框架魔法。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/db/order.rs</span></div>
+<pre><span class="k">use</span> sqlx::{<span class="t">SqlitePool</span>, <span class="t">Sqlite</span>, <span class="t">Transaction</span>};
+
+<span class="k">pub async fn</span> <span class="m">create_order</span>(
+    pool: &amp;<span class="t">SqlitePool</span>,
+    product_id: <span class="t">i64</span>,
+    qty: <span class="t">i32</span>,
+) -> <span class="t">Result</span>&lt;<span class="t">i64</span>, <span class="t">AppError</span>&gt; {
+    <span class="k">let mut</span> tx = pool.begin().await
+        .map_err(|e| <span class="t">AppError</span>::Internal(e.to_string()))?;
+
+    <span class="c">// 1. 確認庫存</span>
+    <span class="k">let</span> stock: <span class="t">i32</span> = sqlx::query_scalar(
+        <span class="s">"SELECT stock FROM products WHERE id = ?"</span>
+    )
+    .bind(product_id)
+    .fetch_one(&amp;<span class="k">mut</span> *tx)
+    .await
+    .map_err(|_| <span class="t">AppError</span>::NotFound(<span class="s">"product not found"</span>.into()))?;
+
+    <span class="k">if</span> stock &lt; qty {
+        <span class="c">// tx 離開作用域 → 自動 rollback（Drop）</span>
+        <span class="k">return</span> <span class="t">Err</span>(<span class="t">AppError</span>::BadRequest(<span class="s">"insufficient stock"</span>.into()));
+    }
+
+    <span class="c">// 2. 建立訂單</span>
+    <span class="k">let</span> order_id = sqlx::query(
+        <span class="s">"INSERT INTO orders (product_id, qty) VALUES (?, ?)"</span>
+    )
+    .bind(product_id)
+    .bind(qty)
+    .execute(&amp;<span class="k">mut</span> *tx)
+    .await
+    .map_err(|e| <span class="t">AppError</span>::Internal(e.to_string()))?
+    .last_insert_rowid();
+
+    <span class="c">// 3. 扣庫存</span>
+    sqlx::query(
+        <span class="s">"UPDATE products SET stock = stock - ? WHERE id = ?"</span>
+    )
+    .bind(qty)
+    .bind(product_id)
+    .execute(&amp;<span class="k">mut</span> *tx)
+    .await
+    .map_err(|e| <span class="t">AppError</span>::Internal(e.to_string()))?;
+
+    <span class="c">// 三步都成功才 commit</span>
+    tx.commit().await
+        .map_err(|e| <span class="t">AppError</span>::Internal(e.to_string()))?;
+
+    <span class="t">Ok</span>(order_id)
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>交易內的查詢語法</h3>
+      <p>交易物件 <code>tx</code> 的型別是 <code>Transaction&lt;'_, Sqlite&gt;</code>，sqlx 的 query 方法接受的是 <code>&amp;mut SqliteConnection</code>。使用 <code>&amp;mut *tx</code> 解參考（deref）取得底層連線，這是 Rust 借用規則下的標準寫法。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">概念示範</span></div>
+<pre><span class="k">let mut</span> tx = pool.begin().await?;
+
+<span class="c">// 錯誤寫法：tx 是 Transaction，不是直接的連線</span>
+<span class="c">// .execute(&amp;tx)  ← 不能用</span>
+
+<span class="c">// 正確：&amp;mut *tx 解參考成 &amp;mut SqliteConnection</span>
+sqlx::query(<span class="s">"INSERT INTO ..."</span>)
+    .execute(&amp;<span class="k">mut</span> *tx)
+    .await?;
+
+<span class="c">// 也可以先解構成 Executor</span>
+<span class="k">let</span> conn: &amp;<span class="k">mut</span> _ = &amp;<span class="k">mut</span> *tx;
+sqlx::query(<span class="s">"UPDATE ..."</span>).execute(conn).await?;
+
+tx.commit().await?;</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 交易邏輯放 repository 層</div>
+        <p>建議把包含交易的函式封裝在 <code>db/</code> 或 <code>repository/</code> 模組，handler 只負責呼叫並把錯誤轉換成 HTTP 回應。這樣測試時也方便用假連線替換。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>關聯查詢：JOIN 投影到 DTO</h3>
+      <p>sqlx 沒有 ORM relationship，但直接寫 JOIN SQL 反而讓查詢意圖更清晰。把 JOIN 結果投影到一個扁平的 DTO struct，用 <code>#[derive(FromRow)]</code> 對應欄位，避免多次查詢的 N+1 問題。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/db/order.rs</span></div>
+<pre><span class="k">#[derive(</span><span class="t">Debug</span>, <span class="t">FromRow</span>, <span class="t">Serialize</span><span class="k">)]</span>
+<span class="k">pub struct</span> <span class="t">OrderDetail</span> {
+    <span class="k">pub</span> order_id: <span class="t">i64</span>,
+    <span class="k">pub</span> qty: <span class="t">i32</span>,
+    <span class="k">pub</span> product_name: <span class="t">String</span>,
+    <span class="k">pub</span> product_price: <span class="t">f64</span>,
+}
+
+<span class="k">pub async fn</span> <span class="m">find_order_detail</span>(
+    pool: &amp;<span class="t">SqlitePool</span>,
+    order_id: <span class="t">i64</span>,
+) -> <span class="t">Result</span>&lt;<span class="t">Option</span>&lt;<span class="t">OrderDetail</span>&gt;, sqlx::<span class="t">Error</span>&gt; {
+    sqlx::query_as::&lt;_, <span class="t">OrderDetail</span>&gt;(
+        <span class="s">"SELECT
+            o.id       AS order_id,
+            o.qty      AS qty,
+            p.name     AS product_name,
+            p.price    AS product_price
+         FROM orders o
+         JOIN products p ON p.id = o.product_id
+         WHERE o.id = ?"</span>
+    )
+    .bind(order_id)
+    .fetch_optional(pool)
+    .await
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>分頁與效能</h3>
+      <p>LIMIT / OFFSET 是最常見的分頁方式。搭配 count 查詢提供總筆數，讓前端計算總頁數。資料量大時，在 WHERE 條件欄位加索引可大幅降低掃描成本——migration 是加索引的好時機。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/db/product.rs</span></div>
+<pre><span class="k">pub struct</span> <span class="t">PageResult</span>&lt;T&gt; {
+    <span class="k">pub</span> items: <span class="t">Vec</span>&lt;T&gt;,
+    <span class="k">pub</span> total: <span class="t">i64</span>,
+}
+
+<span class="k">pub async fn</span> <span class="m">list_products</span>(
+    pool: &amp;<span class="t">SqlitePool</span>,
+    page: <span class="t">u32</span>,
+    size: <span class="t">u32</span>,
+) -> <span class="t">Result</span>&lt;<span class="t">PageResult</span>&lt;<span class="t">Product</span>&gt;, sqlx::<span class="t">Error</span>&gt; {
+    <span class="k">let</span> offset = (page.saturating_sub(<span class="n">1</span>)) * size;
+
+    <span class="k">let</span> total: <span class="t">i64</span> = sqlx::query_scalar(
+        <span class="s">"SELECT COUNT(*) FROM products"</span>
+    )
+    .fetch_one(pool)
+    .await?;
+
+    <span class="k">let</span> items = sqlx::query_as::&lt;_, <span class="t">Product</span>&gt;(
+        <span class="s">"SELECT id, name, price, stock FROM products LIMIT ? OFFSET ?"</span>
+    )
+    .bind(size <span class="k">as</span> <span class="t">i64</span>)
+    .bind(offset <span class="k">as</span> <span class="t">i64</span>)
+    .fetch_all(pool)
+    .await?;
+
+    <span class="t">Ok</span>(<span class="t">PageResult</span> { items, total })
+}</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">migrations/20240102_add_index.sql</span></div>
+<pre><span class="c">-- 加索引讓分頁 WHERE + ORDER BY 不走全表掃描</span>
+<span class="k">CREATE INDEX IF NOT EXISTS</span> idx_products_name
+    <span class="k">ON</span> products (name);</pre>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>Python 需要 <code>try/except/finally</code> 確保 rollback；Rust 的 <code>Transaction</code> 靠 <code>Drop</code>，<b>你不可能忘記 rollback</b>——只有兩條路：顯式 <code>commit</code>，或離開作用域自動回滾。所有權讓「正確行為」成為預設。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>建立 <code>orders</code> 表 migration（id、product_id、qty、created_at），並建立對應 migration 執行。</li>
+        <li>寫 <code>create_order</code> 函式：用 <code>pool.begin()</code> 開啟交易，確認 stock &gt;= qty → INSERT order → UPDATE product stock → <code>tx.commit()</code>；庫存不足時直接 return Err（不呼叫 commit，驗證自動 rollback）。</li>
+        <li>用 JOIN 查詢取得訂單含商品名稱、價格，定義 <code>OrderDetail</code> struct（<code>#[derive(FromRow)]</code>），並用 <code>fetch_optional</code> 查詢，不存在時回傳 404。</li>
+        <li>替 <code>GET /products</code> 加上真實的 LIMIT / OFFSET 分頁，回傳 <code>{ items: [...], total: N }</code> 格式。</li>
+        <li>故意讓其中一個 query 失敗（用不存在的欄位名稱），確認交易確實被 rollback（DB 沒有殘留資料）。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>sqlx 的 <code>Error::RowNotFound</code> 可用 <code>match err { sqlx::Error::RowNotFound =&gt; ..., _ =&gt; ... }</code> 比對。<code>fetch_optional</code> 更推薦，它把「找不到」包成 <code>None</code>，而非 error。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d19c1"><span class="c-text">能解釋 <code>Transaction</code> drop 即 rollback 的機制與 Rust <code>Drop</code> trait 的關係</span></li>
+      <li class="check"><input type="checkbox" data-check="d19c2"><span class="c-text">知道在交易內要用 <code>&amp;mut *tx</code>，而非直接傳 <code>&amp;pool</code></span></li>
+      <li class="check"><input type="checkbox" data-check="d19c3"><span class="c-text">能寫 JOIN 查詢並用 <code>FromRow</code> struct 接收投影欄位</span></li>
+      <li class="check"><input type="checkbox" data-check="d19c4"><span class="c-text">實作了含 total count 的分頁回應，沒有全表掃描</span></li>
+      <li class="check"><input type="checkbox" data-check="d19c5"><span class="c-text">能區分 <code>fetch_one</code>（不存在即 error）與 <code>fetch_optional</code>（不存在得 None）的使用場景</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://docs.rs/sqlx/latest/sqlx/struct.Transaction.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">sqlx Transaction</div>
+        <div class="r-desc">Transaction struct 完整 API，含 begin / commit / rollback</div>
+      </a>
+      <a href="https://docs.rs/sqlx/latest/sqlx/#querying" target="_blank" rel="noopener">
+        <div class="r-kind">Guide</div>
+        <div class="r-title">sqlx Query Patterns</div>
+        <div class="r-desc">query / query_as / query_scalar 的使用差異與場景</div>
+      </a>
+      <a href="https://use-the-index-luke.com/" target="_blank" rel="noopener">
+        <div class="r-kind">Book</div>
+        <div class="r-title">Use The Index, Luke</div>
+        <div class="r-desc">SQL 索引原理與效能，語言無關，對任何後端工程師都實用</div>
+      </a>
+      <div class="res-item">
+        <div class="r-kind">Tip</div>
+        <div class="r-title">避免 N+1：善用 JOIN</div>
+        <div class="r-desc">sqlx 沒有 lazy loading，一開始就設計好 JOIN 比事後修效能問題容易得多</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-18.html"><span class="dir">← 上一天</span><span class="pg-title">Day 18 · 資料庫（一）· sqlx</span></a>
+      <a class="next" href="day-20.html"><span class="dir">下一天 →</span><span class="pg-title">Day 20 · 分層與基礎建設</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 19 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

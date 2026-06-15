@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 24 · 設定與可觀測性 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-24">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 4 · 收尾</span>
+      <span class="sep">/</span>
+      <b>Day 24</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-23.html">← Day 23</a>
+      <a href="day-25.html">Day 25 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 24 / 30</span>
+      <span class="week-pill">Week 4 · 業界水準</span>
+    </div>
+    <h1 class="day-title reveal">設定與可觀測性</h1>
+    <p class="lede reveal">讓問題在 log 裡查得到——<b>環境別設定</b>、secrets 管理、<b>tracing</b> 結構化日誌與 request id，讓每個請求都可追蹤。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">config</span>
+      <span class="chip">secrets</span>
+      <span class="chip">tracing</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>dotenvy</code> 在開發期載入 <code>.env</code>，並把 <code>DATABASE_URL</code>、<code>JWT_SECRET</code> 等移出程式碼。</li>
+      <li>設計型別化的 <code>Config</code> struct，用 <code>envy</code> 或手動 <code>std::env::var</code> 驗證必要欄位。</li>
+      <li>用 <code>tracing-subscriber</code> 輸出結構化 JSON log，並以 <code>EnvFilter</code> 動態調整 log level。</li>
+      <li>用 <code>#[instrument]</code> 為 service 函式自動加 span，追蹤跨層呼叫鏈。</li>
+      <li>透過 <code>tower-http</code> <code>TraceLayer</code> 為每個請求加上 request id 與存取 log。</li>
+      <li>新增 <code>GET /health</code>，含 DB ping，作為部署健康檢查。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 生態的設定與 logging 各自獨立，Rust 的 tracing 把 span / event / subscriber 整合成一套。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>python-dotenv; os.getenv("KEY")</code><small>從 .env 載入環境變數</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>dotenvy::dotenv().ok(); std::env::var("KEY")</code><small>開發期才呼叫，生產直接注入環境</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>logging.getLogger(__name__); logger.info("msg", extra={...})</code><small>標準 logging，用 extra 加欄位</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>tracing::info!(user_id = %id, "msg")</code><small>結構化 event，欄位是一等公民</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>@app.before_request 加 request_id</code><small>Flask middleware 手動加追蹤 id</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>tower_http::trace::TraceLayer</code><small>layer 自動為每個請求建立 span，含 method / status / latency</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>型別化設定（Config struct）</h3>
+      <p>把所有設定集中到一個 <code>Config</code> struct，在 <code>main</code> 啟動時一次載入並驗證——如果必要欄位缺失，立刻 panic 而非在執行中途才出錯。開發用 <code>dotenvy</code> 讀 <code>.env</code>；生產直接注入環境變數，不需要 <code>.env</code> 檔。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">Cargo.toml</span></div>
+<pre><span class="k">[dependencies]</span>
+dotenvy = <span class="s">"0.15"</span>
+envy    = <span class="s">"0.4"</span>
+serde   = { version = <span class="s">"1"</span>, features = [<span class="s">"derive"</span>] }</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/config.rs</span></div>
+<pre><span class="k">use</span> serde::<span class="t">Deserialize</span>;
+
+<span class="k">#[derive(Debug, Deserialize)]</span>
+<span class="k">pub struct</span> <span class="t">Config</span> {
+    <span class="k">pub</span> database_url: <span class="t">String</span>,
+    <span class="k">pub</span> jwt_secret:   <span class="t">String</span>,
+    <span class="k">#[serde(default = "default_port")]</span>
+    <span class="k">pub</span> port:         <span class="t">u16</span>,
+    <span class="k">#[serde(default = "default_log_level")]</span>
+    <span class="k">pub</span> log_level:    <span class="t">String</span>,
+}
+
+<span class="k">fn</span> <span class="m">default_port</span>() -> <span class="t">u16</span> { <span class="n">3000</span> }
+<span class="k">fn</span> <span class="m">default_log_level</span>() -> <span class="t">String</span> { <span class="s">"info"</span>.to_owned() }
+
+<span class="k">impl</span> <span class="t">Config</span> {
+    <span class="k">pub fn</span> <span class="m">from_env</span>() -> <span class="t">Self</span> {
+        <span class="c">// 僅開發期生效；生產環境直接由容器注入 env</span>
+        dotenvy::dotenv().ok();
+        envy::from_env::&lt;<span class="t">Config</span>&gt;()
+            .expect(<span class="s">"Config 缺少必要環境變數，請確認 .env 或環境設定"</span>)
+    }
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ secrets 管理</div>
+        <p><code>.env</code> 加入 <code>.gitignore</code>——只提供 <code>.env.example</code>（無實際值）給版控。生產環境用 Kubernetes Secrets、AWS SSM 等工具注入，<b>絕對不進 git</b>。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>tracing 結構化日誌豐富化</h3>
+      <p><code>tracing</code> 把日誌分為 <b>span</b>（有開始／結束的工作區間，可巢狀）與 <b>event</b>（單一時間點的訊息）。用 <code>tracing-subscriber</code> 設定格式與過濾，用 <code>#[instrument]</code> 自動加 span。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">Cargo.toml</span></div>
+<pre><span class="k">[dependencies]</span>
+tracing             = <span class="s">"0.1"</span>
+tracing-subscriber  = { version = <span class="s">"0.3"</span>, features = [<span class="s">"env-filter"</span>, <span class="s">"json"</span>] }</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">use</span> tracing_subscriber::{fmt, layer::<span class="t">SubscriberExt</span>, util::<span class="t">SubscriberInitExt</span>, <span class="t">EnvFilter</span>};
+
+<span class="k">pub fn</span> <span class="m">init_tracing</span>(log_level: &amp;<span class="k">str</span>) {
+    tracing_subscriber::registry()
+        .with(<span class="t">EnvFilter</span>::new(log_level))  <span class="c">// 可用 "debug,sqlx=warn" 精細控制</span>
+        .with(fmt::layer().json())          <span class="c">// 生產用 JSON；開發可改 .pretty()</span>
+        .init();
+}
+
+<span class="c">// service 層：自動加 span，並記錄 order_id 欄位</span>
+<span class="k">#[tracing::instrument(skip(self), fields(order_id = %id))]</span>
+<span class="k">pub async fn</span> <span class="m">get_order</span>(&amp;<span class="k">self</span>, id: <span class="t">i64</span>) -> <span class="t">Result</span>&lt;<span class="t">Order</span>, <span class="t">AppError</span>&gt; {
+    tracing::debug!(<span class="s">"fetching order"</span>);
+    <span class="k">self</span>.repo.find_by_id(id).await
+}</pre>
+      </div>
+      <p><code>EnvFilter</code> 在執行期讀 <code>RUST_LOG</code> 環境變數——可以不重新編譯就調整 log level，是生產偵錯的利器。</p>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>Request ID 與 TraceLayer</h3>
+      <p><code>tower-http</code> 的 <code>TraceLayer</code> 為每個 HTTP 請求自動建立一個 span，記錄 method、path、status code 與延遲。搭配 <code>SetRequestId</code> middleware 可為每個請求注入唯一 id，方便跨服務追蹤。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">Cargo.toml</span></div>
+<pre><span class="k">[dependencies]</span>
+tower-http = { version = <span class="s">"0.6"</span>, features = [<span class="s">"trace"</span>, <span class="s">"request-id"</span>] }
+uuid       = { version = <span class="s">"1"</span>, features = [<span class="s">"v4"</span>] }</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/main.rs</span></div>
+<pre><span class="k">use</span> tower_http::{
+    trace::<span class="t">TraceLayer</span>,
+    request_id::{<span class="t">MakeRequestUuid</span>, <span class="t">PropagateRequestIdLayer</span>, <span class="t">SetRequestIdLayer</span>},
+};
+<span class="k">use</span> http::header::<span class="t">HeaderName</span>;
+
+<span class="k">let</span> x_request_id = <span class="t">HeaderName</span>::from_static(<span class="s">"x-request-id"</span>);
+
+<span class="k">let</span> app = <span class="m">router</span>()
+    .layer(<span class="t">SetRequestIdLayer</span>::new(
+        x_request_id.clone(),
+        <span class="t">MakeRequestUuid</span>,
+    ))
+    .layer(<span class="t">PropagateRequestIdLayer</span>::new(x_request_id))
+    .layer(<span class="t">TraceLayer</span>::new_for_http()); <span class="c">// 自動記錄 method/path/status/latency</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>健康檢查 /health</h3>
+      <p>部署平台（Kubernetes liveness / readiness probe、Load Balancer）需要一個輕量的健康端點。加上 DB ping 確認連線池正常，回傳 200 代表服務就緒。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/routes/health.rs</span></div>
+<pre><span class="k">use</span> axum::{extract::<span class="t">State</span>, http::<span class="t">StatusCode</span>, <span class="t">Json</span>};
+<span class="k">use</span> serde_json::{json, <span class="t">Value</span>};
+<span class="k">use</span> std::sync::<span class="t">Arc</span>;
+
+<span class="k">pub async fn</span> <span class="m">health_handler</span>(
+    <span class="t">State</span>(state): <span class="t">State</span>&lt;<span class="t">Arc</span>&lt;<span class="t">AppState</span>&gt;&gt;,
+) -> <span class="t">Result</span>&lt;<span class="t">Json</span>&lt;<span class="t">Value</span>&gt;, <span class="t">StatusCode</span>&gt; {
+    <span class="c">// DB ping：失敗則回傳 503</span>
+    sqlx::query(<span class="s">"SELECT 1"</span>)
+        .execute(&amp;state.db)
+        .await
+        .map_err(|_| <span class="t">StatusCode</span>::<span class="n">SERVICE_UNAVAILABLE</span>)?;
+
+    <span class="t">Ok</span>(<span class="t">Json</span>(json!({
+        <span class="s">"status"</span>: <span class="s">"ok"</span>,
+        <span class="s">"version"</span>: env!(<span class="s">"CARGO_PKG_VERSION"</span>)
+    })))
+}</pre>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>可觀測性不是事後補的——<b>從第一天就把 tracing、request id、健康檢查建好</b>，往後 debug 的時間會少一個數量級。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>建立 <code>.env</code>（加入 <code>.gitignore</code>）與 <code>.env.example</code>，把 <code>DATABASE_URL</code>、<code>JWT_SECRET</code>、<code>PORT</code>、<code>LOG_LEVEL</code> 移入；在 <code>main.rs</code> 呼叫 <code>Config::from_env()</code>。</li>
+        <li>實作 <code>init_tracing</code>，dev 環境輸出 pretty log、生產輸出 JSON；透過 <code>RUST_LOG=debug cargo run</code> 確認 log 出現。</li>
+        <li>在 <code>OrderService::create_order</code> 加 <code>#[tracing::instrument]</code>，並在關鍵步驟加 <code>tracing::info!</code> event；觀察 log 中 span 的巢狀結構。</li>
+        <li>在 axum Router 加上 <code>TraceLayer</code> 與 <code>SetRequestIdLayer</code>；用 <code>curl -v</code> 確認回應 header 有 <code>x-request-id</code>。</li>
+        <li>實作 <code>GET /health</code> 並接到 Router；模擬 DB 斷線（改錯誤 URL），確認回傳 503。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>dev 與 prod 可用不同 subscriber：<code>if cfg!(debug_assertions) { ... } else { ... }</code>，或直接讀 <code>LOG_FORMAT</code> 環境變數決定格式。<code>envy::from_env</code> 預設把環境變數名稱轉為小寫 snake_case 對應 struct 欄位。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d24c1"><span class="c-text"><code>Config::from_env()</code> 能讀到所有必要設定，缺少時啟動即 panic 並顯示明確訊息</span></li>
+      <li class="check"><input type="checkbox" data-check="d24c2"><span class="c-text"><code>.env</code> 在 <code>.gitignore</code> 中，版控只有 <code>.env.example</code></span></li>
+      <li class="check"><input type="checkbox" data-check="d24c3"><span class="c-text"><code>tracing-subscriber</code> 正確初始化，<code>RUST_LOG</code> 能動態控制 level</span></li>
+      <li class="check"><input type="checkbox" data-check="d24c4"><span class="c-text">HTTP 回應帶有 <code>x-request-id</code>，log 中每個請求的 span 有 method / status / latency</span></li>
+      <li class="check"><input type="checkbox" data-check="d24c5"><span class="c-text"><code>GET /health</code> DB 正常時回 200，DB 斷線時回 503</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://docs.rs/tracing/latest/tracing/" target="_blank" rel="noopener">
+        <div class="r-kind">Crate</div>
+        <div class="r-title">tracing</div>
+        <div class="r-desc">span、event、#[instrument] 完整 API 文件</div>
+      </a>
+      <a href="https://docs.rs/tracing-subscriber/latest/tracing_subscriber/" target="_blank" rel="noopener">
+        <div class="r-kind">Crate</div>
+        <div class="r-title">tracing-subscriber</div>
+        <div class="r-desc">EnvFilter、JSON 格式化、layer 組合模式</div>
+      </a>
+      <a href="https://docs.rs/tower-http/latest/tower_http/trace/index.html" target="_blank" rel="noopener">
+        <div class="r-kind">Crate</div>
+        <div class="r-title">tower-http TraceLayer</div>
+        <div class="r-desc">HTTP 請求的自動 span，含自訂 on_request / on_response hook</div>
+      </a>
+      <a href="https://docs.rs/dotenvy/latest/dotenvy/" target="_blank" rel="noopener">
+        <div class="r-kind">Crate</div>
+        <div class="r-title">dotenvy</div>
+        <div class="r-desc">dotenv 的維護版，支援 dotenv_override 與多檔案載入</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-23.html"><span class="dir">← 上一天</span><span class="pg-title">Day 23 · 認證與授權</span></a>
+      <a class="next" href="day-25.html"><span class="dir">下一天 →</span><span class="pg-title">Day 25 · 單元測試（service 層）</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 24 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

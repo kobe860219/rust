@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 17 · 路由與輸入處理 — Python → Rust 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="rust30-day-17">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 3 · Web 後端</span>
+      <span class="sep">/</span>
+      <b>Day 17</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-16.html">← Day 16</a>
+      <a href="day-18.html">Day 18 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 17 / 30</span>
+      <span class="week-pill">Week 3 · 你的主場</span>
+    </div>
+    <h1 class="day-title reveal">路由與輸入處理</h1>
+    <p class="lede reveal">axum 的 <b>extractors</b> 用型別安全的方式把輸入抽出來——<code>Path</code>、<code>Query</code>、<code>Json</code> 各司其職，讓每個參數來源都明確、可驗證、可組合。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">extractors</span>
+      <span class="chip">serde</span>
+      <span class="chip">DTO</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>理解並使用 axum 的四種主要 extractor：<code>Path</code>、<code>Query</code>、<code>Json</code>、<code>State</code>。</li>
+      <li>正確解析路徑參數（<code>/products/:id</code>）與查詢字串（<code>?page=1&amp;size=10</code>）。</li>
+      <li>用 <code>serde</code> 的 <code>Deserialize</code> 把 JSON body 反序列化成 Rust struct。</li>
+      <li>整合 <code>validator</code> crate，對輸入驗證失敗回傳 400 錯誤。</li>
+      <li>建立獨立的 request / response DTO struct，與 domain entity 分離。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">FastAPI 的參數宣告風格和 axum extractors 理念很像，都讓框架負責解析；差別在 Rust 用型別而非函式簽名的裝飾器。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>@app.get("/{id}")<br>async def f(id: int)</code><small>FastAPI path 參數，型別自動轉換</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>async fn f(Path(id): Path&lt;i64&gt;)</code><small>axum Path extractor，泛型決定型別</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>async def f(page: int = 1, size: int = 10)</code><small>FastAPI 自動對應 query string</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>async fn f(Query(p): Query&lt;Params&gt;)</code><small>Query extractor + Deserialize struct</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>async def f(body: ProductIn)</code><small>pydantic model 直接當 body 型別</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>async fn f(Json(dto): Json&lt;CreateProductDto&gt;)</code><small>Json extractor + #[derive(Deserialize)]</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>class ProductIn(BaseModel):<br>  name: str<br>  @validator("name")<br>  def check(cls, v): ...</code><small>pydantic 內建驗證</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell rs"><span class="tag">Rust</span><code>#[derive(Deserialize, Validate)]<br>struct CreateProductDto {<br>  #[validate(length(min=1))]<br>  name: String,<br>}</code><small>serde + validator crate 組合</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>Extractors：從 Request 取出你要的東西</h3>
+      <p>axum 的 extractor 是實作了 <code>FromRequestParts</code> 或 <code>FromRequest</code> 的型別，直接放在 handler 參數就能用。框架在呼叫 handler 前會依序提取。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/routes/product.rs</span></div>
+<pre><span class="k">use</span> axum::extract::{<span class="t">Path</span>, <span class="t">Query</span>, <span class="t">Json</span>, <span class="t">State</span>};
+
+<span class="c">// GET /products/:id</span>
+<span class="k">pub async fn</span> <span class="m">get_product</span>(
+    <span class="t">State</span>(pool): <span class="t">State</span>&lt;<span class="t">SqlitePool</span>&gt;,
+    <span class="t">Path</span>(id): <span class="t">Path</span>&lt;<span class="t">i64</span>&gt;,
+) -> <span class="t">Result</span>&lt;<span class="t">Json</span>&lt;<span class="t">ProductResponse</span>&gt;, <span class="t">AppError</span>&gt; {
+    <span class="c">// ...</span>
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ Body extractor 只能有一個</div>
+        <p>消耗 request body 的 extractor（<code>Json</code>、<code>Bytes</code>、<code>String</code> 等）<b>每個 handler 只能出現一次</b>，因為 body 是串流、讀完就沒了。<code>Path</code>、<code>Query</code>、<code>State</code> 則可任意組合、順序不拘。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>serde：Rust 的序列化引擎</h3>
+      <p><code>serde</code> 是 Rust 生態的序列化標準，幾乎所有框架都依賴它。<code>#[derive(Deserialize)]</code> 讓 struct 可從 JSON 反序列化；<code>#[derive(Serialize)]</code> 讓它能轉回 JSON。欄位可用 <code>#[serde(rename)]</code> 或 <code>#[serde(rename_all)]</code> 控制 JSON key 名稱。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">schemas.py</span></div>
+<pre><span class="k">from</span> pydantic <span class="k">import</span> BaseModel
+<span class="k">from</span> typing <span class="k">import</span> Optional
+
+<span class="k">class</span> <span class="t">CreateProductDto</span>(BaseModel):
+    name: <span class="t">str</span>
+    price: <span class="t">float</span>
+    stock: <span class="t">int</span> = <span class="n">0</span>
+    description: Optional[<span class="t">str</span>] = <span class="k">None</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang rs">rust</span><span class="file">src/dto.rs</span></div>
+<pre><span class="k">use</span> serde::{<span class="t">Deserialize</span>, <span class="t">Serialize</span>};
+
+<span class="k">#[derive(</span><span class="t">Deserialize</span><span class="k">)]</span>
+<span class="k">#[serde(rename_all = </span><span class="s">"camelCase"</span><span class="k">)]</span>
+<span class="k">pub struct</span> <span class="t">CreateProductDto</span> {
+    <span class="k">pub</span> name: <span class="t">String</span>,
+    <span class="k">pub</span> price: <span class="t">f64</span>,
+    <span class="k">pub</span> stock: <span class="t">Option</span>&lt;<span class="t">i32</span>&gt;,
+    <span class="k">pub</span> description: <span class="t">Option</span>&lt;<span class="t">String</span>&gt;,
+}</pre>
+        </div>
+      </div>
+      <p><code>Option&lt;T&gt;</code> 的欄位在 JSON 中可省略；若 key 出現但值為 <code>null</code>，serde 會反序列化為 <code>None</code>。</p>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>驗證與 DTO 分離</h3>
+      <p><code>validator</code> crate 提供宣告式驗證標註，搭配 <code>#[derive(Validate)]</code> 使用。通過驗證後再把 DTO 轉換成 domain entity，保持兩層資料形狀的獨立性。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">Cargo.toml</span></div>
+<pre><span class="k">[dependencies]</span>
+validator = { version = <span class="s">"0.18"</span>, features = [<span class="s">"derive"</span>] }</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/dto.rs</span></div>
+<pre><span class="k">use</span> validator::Validate;
+
+<span class="k">#[derive(</span><span class="t">Deserialize</span>, <span class="t">Validate</span><span class="k">)]</span>
+<span class="k">pub struct</span> <span class="t">CreateProductDto</span> {
+    <span class="k">#[validate(length(min = </span><span class="n">1</span><span class="k">, max = </span><span class="n">100</span><span class="k">))]</span>
+    <span class="k">pub</span> name: <span class="t">String</span>,
+    <span class="k">#[validate(range(min = </span><span class="n">0.0</span><span class="k">))]</span>
+    <span class="k">pub</span> price: <span class="t">f64</span>,
+}
+
+<span class="c">// domain entity（與 DB 對應，和 DTO 獨立）</span>
+<span class="k">pub struct</span> <span class="t">Product</span> {
+    <span class="k">pub</span> id: <span class="t">i64</span>,
+    <span class="k">pub</span> name: <span class="t">String</span>,
+    <span class="k">pub</span> price: <span class="t">f64</span>,
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 為什麼要分層？</div>
+        <p>DTO 控制「外界看到什麼」，entity 控制「資料庫存什麼」。當需求要隱藏欄位、改 JSON key 或加欄位驗證時，兩層獨立才不會互相污染。Python pydantic 也推薦同樣做法。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>回應型別與錯誤處理</h3>
+      <p>handler 回傳 <code>Result&lt;Json&lt;T&gt;, AppError&gt;</code>，<code>AppError</code> 實作 <code>IntoResponse</code>，讓錯誤自動轉成適當 HTTP 回應。驗證失敗應回 400，資源不存在回 404。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/errors.rs</span></div>
+<pre><span class="k">use</span> axum::{http::<span class="t">StatusCode</span>, response::{<span class="t">IntoResponse</span>, <span class="t">Response</span>}, <span class="t">Json</span>};
+<span class="k">use</span> serde_json::json;
+
+<span class="k">pub enum</span> <span class="t">AppError</span> {
+    NotFound(<span class="t">String</span>),
+    BadRequest(<span class="t">String</span>),
+    Internal(<span class="t">String</span>),
+}
+
+<span class="k">impl</span> <span class="t">IntoResponse</span> <span class="k">for</span> <span class="t">AppError</span> {
+    <span class="k">fn</span> <span class="m">into_response</span>(<span class="k">self</span>) -> <span class="t">Response</span> {
+        <span class="k">let</span> (status, msg) = <span class="k">match self</span> {
+            <span class="t">AppError</span>::NotFound(m)   => (<span class="t">StatusCode</span>::NOT_FOUND, m),
+            <span class="t">AppError</span>::BadRequest(m) => (<span class="t">StatusCode</span>::BAD_REQUEST, m),
+            <span class="t">AppError</span>::Internal(m)  => (<span class="t">StatusCode</span>::INTERNAL_SERVER_ERROR, m),
+        };
+        (status, <span class="t">Json</span>(json!({ <span class="s">"error"</span>: msg }))).into_response()
+    }
+}</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang rs">rust</span><span class="file">src/routes/product.rs</span></div>
+<pre><span class="k">pub async fn</span> <span class="m">create_product</span>(
+    <span class="t">State</span>(pool): <span class="t">State</span>&lt;<span class="t">SqlitePool</span>&gt;,
+    <span class="t">Json</span>(dto): <span class="t">Json</span>&lt;<span class="t">CreateProductDto</span>&gt;,
+) -> <span class="t">Result</span>&lt;<span class="t">Json</span>&lt;<span class="t">ProductResponse</span>&gt;, <span class="t">AppError</span>&gt; {
+    dto.validate()
+        .map_err(|e| <span class="t">AppError</span>::BadRequest(e.to_string()))?;
+    <span class="c">// ... 寫入 DB，回傳 response DTO</span>
+    <span class="k">Ok</span>(<span class="t">Json</span>(response))
+}</pre>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>FastAPI 靠 Python 型別提示做「<b>執行期推斷</b>」；axum 靠 Rust 型別做「<b>編譯期保證</b>」——extractor 拿不到資料，程式根本不過編譯，而不是跑到一半才爆。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>建立 <code>GET /products</code>：定義 <code>Params { page: u32, size: u32 }</code>（帶 default），用 <code>Query&lt;Params&gt;</code> 解析，印出分頁參數。</li>
+        <li>建立 <code>GET /products/:id</code>：用 <code>Path&lt;i64&gt;</code> 取 id，id &lt; 1 時手動回傳 <code>AppError::BadRequest</code>。</li>
+        <li>建立 <code>POST /products</code>：定義 <code>CreateProductDto</code>（name、price、stock），用 <code>Json</code> extractor 接收，印出內容。</li>
+        <li>替 <code>CreateProductDto</code> 加上 <code>#[derive(Validate)]</code>，name 不得為空、price 必須 &gt;= 0，驗證失敗回 400。</li>
+        <li>定義獨立的 <code>ProductResponse</code> struct（<code>#[derive(Serialize)]</code>），只暴露 id、name、price——不包含 stock 等內部欄位。</li>
+        <li>用 <code>curl</code> 或 <code>httpie</code> 測試三個端點，確認 400 / 200 回應格式正確。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>Query 的 struct 欄位若要有預設值，可加 <code>#[serde(default)]</code>，或讓欄位型別為 <code>Option&lt;u32&gt;</code> 再在 handler 內用 <code>.unwrap_or(1)</code>。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d17c1"><span class="c-text">能說出 <code>Path</code>、<code>Query</code>、<code>Json</code>、<code>State</code> 各自從 request 哪裡取資料</span></li>
+      <li class="check"><input type="checkbox" data-check="d17c2"><span class="c-text">知道為什麼 body extractor 每個 handler 只能用一次</span></li>
+      <li class="check"><input type="checkbox" data-check="d17c3"><span class="c-text">能用 <code>#[derive(Deserialize)]</code> 讓 struct 接受 JSON body</span></li>
+      <li class="check"><input type="checkbox" data-check="d17c4"><span class="c-text">整合 <code>validator</code>，輸入不合法時回傳 400</span></li>
+      <li class="check"><input type="checkbox" data-check="d17c5"><span class="c-text">建立了獨立的 request DTO 與 response DTO，與 domain entity 分離</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://docs.rs/axum/latest/axum/extract/index.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">axum Extractors</div>
+        <div class="r-desc">官方完整 extractor 清單與使用範例</div>
+      </a>
+      <a href="https://serde.rs/" target="_blank" rel="noopener">
+        <div class="r-kind">Guide</div>
+        <div class="r-title">serde.rs</div>
+        <div class="r-desc">serde 官網，Derive 屬性與自訂序列化完整說明</div>
+      </a>
+      <a href="https://docs.rs/validator/latest/validator/" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">validator crate</div>
+        <div class="r-desc">宣告式輸入驗證，#[validate] 屬性參考</div>
+      </a>
+      <a href="https://docs.rs/axum/latest/axum/response/index.html" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">axum Response / IntoResponse</div>
+        <div class="r-desc">自訂錯誤型別轉 HTTP 回應的完整模式</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-16.html"><span class="dir">← 上一天</span><span class="pg-title">Day 16 · axum 基礎</span></a>
+      <a class="next" href="day-18.html"><span class="dir">下一天 →</span><span class="pg-title">Day 18 · 資料庫（一）· sqlx</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 17 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>
